@@ -1,6 +1,6 @@
 # Plan — Section « Paramètres »
 
-**Statut** : décisions validées le 12 décembre 2026. Lots 1 et 2 livrés (version 2.1.0).
+**Statut** : décisions validées le 12 décembre 2026. Lots 1 à 4 livrés (version 2.2.0).
 Ce plan **n’inclut pas** l’export PDF / aperçu WYSIWYG A4. Aucune dépendance runtime.
 
 ## Décisions validées
@@ -68,7 +68,7 @@ Notes :
 - Test de contraste AA calculé sur les 12 combinaisons (`--on-accent` / `--accent`, `--accent-ink` / carte).
 - Critères : AA vérifié, sélection clavier annoncée, préférence persistée, pas de flash.
 
-### Lot 3 — Confort
+### Lot 3 — Confort — livré (2.2.0)
 
 - **Densité** : `comfortable` / `compact` via `data-density` ; cibles tactiles ≥ 44 px conservées.
 - **Taille du texte** : 100 / 112 / 125 % via `font-size` racine ; vérifier 320 px.
@@ -77,7 +77,7 @@ Notes :
 - **Confirmation de suppression** : `false` (défaut) / `true`, sans doubler la confirmation d’« Effacer les terminées ».
 - Critères : réglages persistés, aucune régression de focus ni de lisibilité.
 
-### Lot 4 — Import et finalisation
+### Lot 4 — Import et finalisation — livré (2.2.0)
 
 - **Import JSON** : `input type="file"`, accepte l’export `{ tasks: [...] }` ou un tableau brut.
 - Validation via `Core.normalizeTasks`, limite de taille et de nombre, erreur non destructive.

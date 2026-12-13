@@ -113,7 +113,7 @@ Suivi détaillé dans `PLAN-PARAMETRES.md` (décisions validées le 12 décembre
 |---:|---|---|
 | 1 | Coque Paramètres, miroir du thème, réinitialisation, export JSON | Fait (2.1.0) |
 | 2 | Couleur d’accent : 6 presets (Indigo, Océan, Sapin, Prune, Terracotta, Rose) | Fait (2.1.0) |
-| 3 | Densité, taille du texte, progression, après-ajout, confirmation de suppression | Planifié |
-| 4 | Import JSON, finalisation « À propos », version 2.2.0 | Planifié |
+| 3 | Densité, taille du texte, progression, après-ajout, confirmation de suppression | Fait (2.2.0) |
+| 4 | Import JSON, finalisation « À propos », version 2.2.0 | Fait (2.2.0) |
 
 Principe : thème conservé dans `taches.theme.v1`, préférences dans `taches.parametres.v1`, tâches inchangées dans `taches.v1`.

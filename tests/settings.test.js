@@ -402,5 +402,19 @@ test("le style des paramètres couvre les états clés", () => {
 });
 
 test("le cache PWA est incrémenté", () => {
-  assert.match(sw, /const CACHE_NAME = "mes-taches-v9"/);
+  assert.match(sw, /const CACHE_NAME = "mes-taches-v10"/);
+});
+
+test("la version 2.2.0 est cohérente partout", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+
+  assert.equal(pkg.version, "2.2.0");
+  assert.match(app, /const APP_VERSION = "2\.2\.0"/);
+  assert.match(html, /id="settings-version">2\.2\.0</);
+  assert.match(sw, /const CACHE_NAME = "mes-taches-v10"/);
+  assert.match(html, /Données stockées dans ce navigateur\. Aucun envoi\./);
+  assert.match(html, /Importer une sauvegarde \(JSON\)/);
+  assert.match(readme, /import permet de restaurer ou de fusionner/);
+  assert.match(readme, /2 Mo et 10 000 tâches maximum/);
 });

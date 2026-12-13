@@ -22,7 +22,7 @@ entre les onglets du même navigateur.
 
 > Chaque origine a son propre stockage : les tâches saisies en `file://` ne sont
 > pas visibles sur `127.0.0.1`, et inversement. L’export JSON sert de sauvegarde ;
-> l’import n’est pas encore disponible.
+> l’import permet de restaurer ou de fusionner un fichier dans la liste courante.
 
 ## Prérequis
 
@@ -68,8 +68,10 @@ restent disponibles.
 - Édition explicite par bouton crayon, double-clic, `Entrée` ou `F2`.
 - Confirmation native `<dialog>` pour effacer les tâches terminées.
 - Panneau **Paramètres** (icône engrenage) : thème Auto/Clair/Sombre, six
-  couleurs d’accent, export JSON, état du stockage, réinitialisation réversible,
-  version, auteur et licence.
+  couleurs d’accent, densité, taille de texte, comportement, import/export JSON,
+  état du stockage, réinitialisation réversible, version, auteur et licence.
+- Import JSON par **fusion** (doublons ignorés, ids régénérés) ou
+  **remplacement** confirmé en deux étapes, avec annulation.
 - Thème clair / sombre / auto et accent persistant, responsive,
   `prefers-reduced-motion`.
 - PWA installable, icônes, `theme-color` et fonctionnement hors ligne.
@@ -78,10 +80,15 @@ restent disponibles.
 
 Le bouton engrenage de l’en-tête ouvre un dialogue natif accessible :
 
-- **Apparence** : thème (`Auto`, `Clair`, `Sombre`) et couleur d’accent
-  (`Indigo`, `Océan`, `Sapin`, `Prune`, `Terracotta`, `Rose`).
-- **Données** : export JSON daté (`taches-AAAA-MM-JJ.json`).
-- **À propos** : version, auteur, licence, nombre de tâches, état du stockage.
+- **Apparence** : thème (`Auto`, `Clair`, `Sombre`), couleur d’accent
+  (`Indigo`, `Océan`, `Sapin`, `Prune`, `Terracotta`, `Rose`), densité
+  (`Confortable`, `Compact`) et taille du texte (`100 %`, `112 %`, `125 %`).
+- **Comportement** : afficher ou masquer la progression, rester sur le filtre
+  après ajout ou tout afficher, demander confirmation avant suppression.
+- **Données** : export JSON daté (`taches-AAAA-MM-JJ.json`) et import JSON
+  (fusion ou remplacement, 2 Mo et 10 000 tâches maximum).
+- **À propos** : version, auteur, licence, nombre de tâches, état du stockage,
+  rappel que les données restent dans le navigateur.
 - **Réinitialiser les réglages** : remet thème et préférences par défaut, sans
   toucher aux tâches, avec possibilité d’annuler.
 
@@ -119,15 +126,17 @@ Tout est stocké localement dans le navigateur :
 | `taches.theme.v1` | Préférence de thème (`auto`, `light`, `dark`) |
 | `taches.parametres.v1` | Préférences du panneau Paramètres (objet JSON) |
 
-Aucun serveur distant n’est contacté. En cas d’échec de sauvegarde,
-l’application affiche un bandeau et propose l’export `taches-AAAA-MM-JJ.json`.
+Aucun serveur distant n’est contacté. L’import lit un fichier local choisi par
+l’utilisateur ; son contenu n’est jamais envoyé ni interprété comme du HTML.
+En cas d’échec de sauvegarde, l’application affiche un bandeau et propose
+l’export `taches-AAAA-MM-JJ.json`.
 
 ## Structure
 
 ```
 index.html              structure de l’application
 styles.css              thème clair/sombre, accents et responsive
-theme.js                application du thème et de l’accent avant le premier rendu
+theme.js                application du thème, de l’accent et de l’apparence avant le premier rendu
 core.js                 logique pure partagée (UMD, testable)
 app.js                  état, rendu, stockage, paramètres, événements
 server.js               serveur statique local durci (CommonJS)
@@ -204,7 +213,7 @@ Voir le fichier [`LICENSE`](LICENSE) pour le texte complet.
 
 - Pas de synchronisation cloud ni de comptes : les données restent dans le navigateur.
 - Pas de date d’échéance, de rappels ni de pièces jointes.
-- Pas encore d’import JSON (seul l’export est disponible).
+- L’import accepte uniquement du JSON (tableau de tâches ou objet `{ tasks }`).
 - Le glisser-déposer tactile n’est pas implémenté ; les boutons Monter/Descendre
   couvrent ce besoin.
 - La PWA nécessite le serveur HTTP, pas une ouverture directe en `file://`.

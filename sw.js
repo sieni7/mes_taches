@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "mes-taches-v9";
+const CACHE_NAME = "mes-taches-v10";
 const APP_SHELL = [
   "./",
   "index.html",

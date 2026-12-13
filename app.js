@@ -13,7 +13,7 @@
   const FILTER_KEY = "taches.filtre.v1";
   const GROUPS_KEY = "taches.groupes.v1";
   const SETTINGS_KEY = "taches.parametres.v1";
-  const APP_VERSION = "2.1.0";
+  const APP_VERSION = "2.2.0";
   const LOCK_NAME = "taches.store";
   const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
   const FILTERS = ["all", "active", "done"];
@@ -146,6 +146,7 @@
   let pendingConfirm = null;
   let pendingImport = null;
   let pendingReplace = false;
+  let importRunning = false;
 
   const cssEscape = (value) =>
     window.CSS && typeof CSS.escape === "function"
@@ -1579,29 +1580,36 @@
   }
 
   async function performImport(mode) {
-    if (!pendingImport) return;
+    if (!pendingImport || importRunning) return;
     const source = pendingImport.tasks;
     const fileName = pendingImport.fileName;
 
-    if (mode === "replace") {
-      if (!pendingReplace) {
-        pendingReplace = true;
-        settingsImportWarning.hidden = false;
-        settingsImportReplace.textContent = `Confirmer le remplacement (${Core.plural(
-          source.length,
-          "tâche",
-          "tâches"
-        )})`;
-        settingsImportReplace.focus({ preventScroll: true });
-        return;
-      }
+    if (mode === "replace" && !pendingReplace) {
+      pendingReplace = true;
+      settingsImportWarning.hidden = false;
+      settingsImportReplace.textContent = `Confirmer le remplacement (${Core.plural(
+        source.length,
+        "tâche",
+        "tâches"
+      )})`;
+      settingsImportReplace.focus({ preventScroll: true });
+      return;
+    }
 
+    importRunning = true;
+    settingsImportMerge.disabled = true;
+    settingsImportReplace.disabled = true;
+
+    if (mode === "replace") {
       let previous = [];
       const ok = await commit((current) => {
         previous = current.map((task) => ({ ...task }));
         return source.map((task) => ({ ...task }));
       });
+      importRunning = false;
       if (!ok) {
+        settingsImportMerge.disabled = false;
+        settingsImportReplace.disabled = false;
         announce("Import impossible : la sauvegarde a échoué.");
         return;
       }
@@ -1630,7 +1638,10 @@
         .map((task) => task.id);
       return result.tasks;
     });
+    importRunning = false;
     if (!ok) {
+      settingsImportMerge.disabled = false;
+      settingsImportReplace.disabled = false;
       announce("Import impossible : la sauvegarde a échoué.");
       return;
     }
