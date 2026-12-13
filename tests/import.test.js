@@ -136,6 +136,14 @@ test("mergeTasks normalise l'existant et ne le modifie pas", () => {
   assert.equal(result.tasks[0].id, "a");
 });
 
+test("mergeTasks conserve une charge HTML comme texte inerte", () => {
+  const charge = '<img src=x onerror="globalThis.__xss=1">';
+  const result = Core.mergeTasks([], [task("a", charge)]);
+
+  assert.equal(result.added, 1);
+  assert.equal(result.tasks[0].text, charge);
+});
+
 test("la limite d'import est fixée à 10 000 tâches", () => {
   assert.equal(Core.IMPORT_MAX_TASKS, 10000);
 });
