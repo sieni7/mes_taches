@@ -15,6 +15,7 @@
   const SETTINGS_KEY = "taches.parametres.v1";
   const APP_VERSION = "2.1.0";
   const LOCK_NAME = "taches.store";
+  const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
   const FILTERS = ["all", "active", "done"];
   const SORTS = ["manual", "new", "old", "todo"];
   const SORT_LABELS = {
@@ -57,6 +58,15 @@
   const settingsShowProgress = document.getElementById("settings-show-progress");
   const settingsAfterAdd = document.getElementById("settings-after-add");
   const settingsConfirmDelete = document.getElementById("settings-confirm-delete");
+  const settingsImport = document.getElementById("settings-import");
+  const settingsImportFile = document.getElementById("settings-import-file");
+  const settingsImportPanel = document.getElementById("settings-import-panel");
+  const settingsImportSummary = document.getElementById("settings-import-summary");
+  const settingsImportMerge = document.getElementById("settings-import-merge");
+  const settingsImportReplace = document.getElementById("settings-import-replace");
+  const settingsImportCancel = document.getElementById("settings-import-cancel");
+  const settingsImportWarning = document.getElementById("settings-import-warning");
+  const settingsImportError = document.getElementById("settings-import-error");
   const settingsExport = document.getElementById("settings-export");
   const settingsShortcuts = document.getElementById("settings-shortcuts");
   const settingsVersion = document.getElementById("settings-version");
@@ -134,6 +144,8 @@
   let shortcutsReturnFocus = null;
   let resetSnapshot = null;
   let pendingConfirm = null;
+  let pendingImport = null;
+  let pendingReplace = false;
 
   const cssEscape = (value) =>
     window.CSS && typeof CSS.escape === "function"
@@ -1438,6 +1450,218 @@
     announce("Export des tâches téléchargé.");
   }
 
+  function readFileText(file) {
+    if (typeof file.text === "function") return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result == null ? "" : reader.result));
+      reader.onerror = () => reject(reader.error || new Error("Lecture impossible"));
+      reader.readAsText(file);
+    });
+  }
+
+  function resetImportPanel() {
+    pendingImport = null;
+    pendingReplace = false;
+    settingsImportFile.value = "";
+    settingsImportPanel.hidden = true;
+    settingsImportSummary.hidden = false;
+    settingsImportSummary.textContent = "";
+    settingsImportMerge.hidden = false;
+    settingsImportMerge.disabled = false;
+    settingsImportMerge.textContent = "Fusionner";
+    settingsImportReplace.hidden = false;
+    settingsImportReplace.disabled = false;
+    settingsImportReplace.textContent = "Remplacer";
+    settingsImportWarning.hidden = true;
+    settingsImportError.hidden = true;
+    settingsImportError.textContent = "";
+  }
+
+  function closeImportPanel(focus) {
+    resetImportPanel();
+    if (focus) settingsImport.focus({ preventScroll: true });
+  }
+
+  function showImportError(message) {
+    pendingImport = null;
+    pendingReplace = false;
+    settingsImportFile.value = "";
+    settingsImportPanel.hidden = false;
+    settingsImportSummary.hidden = true;
+    settingsImportMerge.hidden = true;
+    settingsImportReplace.hidden = true;
+    settingsImportWarning.hidden = true;
+    settingsImportError.textContent = message;
+    settingsImportError.hidden = false;
+    announce(message);
+    setSettingsStatus(message);
+    settingsImportCancel.focus({ preventScroll: true });
+  }
+
+  function showImportPanel(added, ignored) {
+    settingsImportPanel.hidden = false;
+    settingsImportSummary.hidden = false;
+    settingsImportMerge.hidden = false;
+    settingsImportReplace.hidden = false;
+    settingsImportMerge.disabled = false;
+    settingsImportReplace.disabled = false;
+    settingsImportMerge.textContent = added > 0 ? `Fusionner (${added})` : "Fusionner";
+    settingsImportReplace.textContent = "Remplacer";
+    settingsImportWarning.hidden = true;
+    settingsImportError.hidden = true;
+    settingsImportError.textContent = "";
+    settingsImportMerge.focus({ preventScroll: true });
+    setSettingsStatus(
+      added > 0
+        ? `${Core.plural(added, "tâche à ajouter", "tâches à ajouter")} par fusion, ${Core.plural(
+            ignored,
+            "doublon ignoré",
+            "doublons ignorés"
+          )}.`
+        : "Aucune nouvelle tâche : toutes sont déjà présentes."
+    );
+  }
+
+  async function readImportFile(file) {
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      showImportError("Fichier trop volumineux (max 2 Mo).");
+      return;
+    }
+
+    let text;
+    try {
+      text = await readFileText(file);
+    } catch {
+      showImportError("Lecture du fichier impossible.");
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      showImportError("Fichier JSON invalide.");
+      return;
+    }
+
+    const payload = Core.normalizeImportPayload(parsed);
+    if (!payload) {
+      showImportError("Format non reconnu : tableau de tâches ou objet { tasks } attendu.");
+      return;
+    }
+
+    const imported = Core.normalizeTasks(payload);
+    if (imported.length === 0) {
+      showImportError("Aucune tâche valide dans ce fichier.");
+      return;
+    }
+    if (imported.length > Core.IMPORT_MAX_TASKS) {
+      showImportError("Trop de tâches (max 10 000).");
+      return;
+    }
+
+    const preview = Core.mergeTasks(tasks, imported);
+    pendingImport = { tasks: imported, fileName: file.name };
+    pendingReplace = false;
+    settingsImportFile.value = "";
+    settingsImportSummary.textContent = `${Core.plural(
+      imported.length,
+      "tâche valide",
+      "tâches valides"
+    )} · ${Core.plural(
+      preview.ignored,
+      "doublon",
+      "doublons"
+    )} avec la liste actuelle.`;
+    showImportPanel(preview.added, preview.ignored);
+  }
+
+  async function performImport(mode) {
+    if (!pendingImport) return;
+    const source = pendingImport.tasks;
+    const fileName = pendingImport.fileName;
+
+    if (mode === "replace") {
+      if (!pendingReplace) {
+        pendingReplace = true;
+        settingsImportWarning.hidden = false;
+        settingsImportReplace.textContent = `Confirmer le remplacement (${Core.plural(
+          source.length,
+          "tâche",
+          "tâches"
+        )})`;
+        settingsImportReplace.focus({ preventScroll: true });
+        return;
+      }
+
+      let previous = [];
+      const ok = await commit((current) => {
+        previous = current.map((task) => ({ ...task }));
+        return source.map((task) => ({ ...task }));
+      });
+      if (!ok) {
+        announce("Import impossible : la sauvegarde a échoué.");
+        return;
+      }
+
+      const count = source.length;
+      const entry = recordHistory({
+        label: `Remplacement par ${Core.plural(count, "tâche importée", "tâches importées")}`,
+        inverse: () => previous.map((task) => ({ ...task })),
+      });
+      resetImportPanel();
+      const label = Core.plural(count, "tâche importée", "tâches importées");
+      announce(`${label} depuis ${fileName}. Ctrl+Z pour annuler.`);
+      setSettingsStatus(`${label}.`);
+      showToast(`${label}.`, "Annuler", () => undoEntry(entry.id), entry.id);
+      settingsImport.focus({ preventScroll: true });
+      return;
+    }
+
+    let result = null;
+    let addedIds = [];
+    const ok = await commit((current) => {
+      const baseIds = new Set(current.map((task) => task.id));
+      result = Core.mergeTasks(current, source);
+      addedIds = result.tasks
+        .filter((task) => !baseIds.has(task.id))
+        .map((task) => task.id);
+      return result.tasks;
+    });
+    if (!ok) {
+      announce("Import impossible : la sauvegarde a échoué.");
+      return;
+    }
+
+    const count = result.added;
+    const ignored = result.ignored;
+    resetImportPanel();
+
+    if (count === 0) {
+      announce("Aucune tâche ajoutée : toutes sont déjà présentes.");
+      setSettingsStatus("Aucune tâche ajoutée : toutes sont déjà présentes.");
+      settingsImport.focus({ preventScroll: true });
+      return;
+    }
+
+    const added = new Set(addedIds);
+    const entry = recordHistory({
+      label: `Import de ${Core.plural(count, "tâche", "tâches")}`,
+      inverse: (current) => current.filter((task) => !added.has(task.id)),
+    });
+    const label = Core.plural(count, "tâche importée", "tâches importées");
+    announce(
+      `${label} depuis ${fileName}${
+        ignored > 0 ? `, ${Core.plural(ignored, "doublon ignoré", "doublons ignorés")}` : ""
+      }. Ctrl+Z pour annuler.`
+    );
+    setSettingsStatus(`${label}.`);
+    showToast(`${label}.`, "Annuler", () => undoEntry(entry.id), entry.id);
+    settingsImport.focus({ preventScroll: true });
+  }
+
   function closeMenu(focusButton) {
     if (!openMenuId) return;
     const item = list.querySelector(`.item[data-id="${cssEscape(openMenuId)}"]`);
@@ -1646,7 +1870,13 @@
   });
 
   settingsDialog.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !settingsResetConfirm.hidden) {
+    if (event.key !== "Escape") return;
+    if (!settingsImportPanel.hidden) {
+      event.preventDefault();
+      closeImportPanel(true);
+      return;
+    }
+    if (!settingsResetConfirm.hidden) {
       event.preventDefault();
       hideResetConfirm();
       settingsReset.focus({ preventScroll: true });
@@ -1654,6 +1884,7 @@
   });
 
   settingsDialog.addEventListener("close", () => {
+    resetImportPanel();
     hideResetConfirm();
     hideSettingsUndo();
     settingsOpen.focus({ preventScroll: true });
@@ -1671,6 +1902,17 @@
   });
   settingsResetYes.addEventListener("click", resetSettings);
   settingsUndoButton.addEventListener("click", undoResetSettings);
+
+  settingsImport.addEventListener("click", () => settingsImportFile.click());
+
+  settingsImportFile.addEventListener("change", () => {
+    const file = settingsImportFile.files && settingsImportFile.files[0];
+    readImportFile(file);
+  });
+
+  settingsImportMerge.addEventListener("click", () => performImport("merge"));
+  settingsImportReplace.addEventListener("click", () => performImport("replace"));
+  settingsImportCancel.addEventListener("click", () => closeImportPanel(true));
 
   shortcutsOpen.addEventListener("click", () => openShortcuts(shortcutsOpen));
 

@@ -1602,6 +1602,39 @@ body {
   margin-top: 12px;
 }
 
+.settings__import {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.settings__import-summary {
+  margin: 0 0 10px;
+  font-size: 0.9rem;
+}
+
+.settings__import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings__import-actions .link {
+  min-height: 44px;
+  padding: 8px 0;
+}
+
+.settings__import-warning,
+.settings__import-error {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
 .segmented {
   display: flex;
   gap: 3px;

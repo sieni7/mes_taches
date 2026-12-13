@@ -468,6 +468,46 @@
         <p class="settings__help" id="settings-export-help">
           Télécharge une sauvegarde datée. Vos tâches restent sur cet appareil.
         </p>
+
+        <button
+          type="button"
+          class="button button--ghost settings__action"
+          id="settings-import"
+          aria-describedby="settings-import-help"
+        >
+          <svg class="button__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path
+              d="M12 21V9m0 0 4 4m-4-4-4 4M5 4h14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span>Importer une sauvegarde (JSON)</span>
+        </button>
+        <input type="file" id="settings-import-file" accept=".json,application/json" hidden />
+        <p class="settings__help" id="settings-import-help">
+          Fichier JSON de 2 Mo maximum. Fusionne ou remplace vos tâches actuelles.
+        </p>
+
+        <div class="settings__import" id="settings-import-panel" hidden>
+          <p class="settings__import-summary" id="settings-import-summary"></p>
+          <div class="settings__import-actions">
+            <button type="button" class="button button--small" id="settings-import-merge">
+              Fusionner
+            </button>
+            <button type="button" class="button button--danger button--small" id="settings-import-replace">
+              Remplacer
+            </button>
+            <button type="button" class="link" id="settings-import-cancel">Annuler</button>
+          </div>
+          <p class="settings__import-warning" id="settings-import-warning" hidden>
+            Le remplacement efface toutes les tâches actuelles. Il peut être annulé juste après.
+          </p>
+          <p class="settings__import-error" id="settings-import-error" role="alert" hidden></p>
+        </div>
       </section>
 
       <section class="settings" aria-labelledby="settings-about">

@@ -289,6 +289,40 @@ test("les préférences de comportement sont branchées", () => {
   assert.match(styles, /\.settings__check\s*\{[^}]*min-height:\s*44px/);
 });
 
+test("le panneau d’import est présent et câblé", () => {
+  assert.match(html, /id="settings-import"[\s\S]*?Importer une sauvegarde \(JSON\)/);
+  assert.match(html, /id="settings-import-file"[^>]*accept="\.json,application\/json"[^>]*hidden/);
+  assert.match(html, /id="settings-import-panel" hidden/);
+  assert.match(html, /id="settings-import-summary"/);
+  assert.match(html, /id="settings-import-merge"/);
+  assert.match(html, /id="settings-import-replace"/);
+  assert.match(html, /id="settings-import-cancel"/);
+  assert.match(html, /id="settings-import-warning" hidden/);
+  assert.match(html, /id="settings-import-error" role="alert" hidden/);
+
+  assert.match(app, /const MAX_IMPORT_BYTES = 2 \* 1024 \* 1024/);
+  assert.match(app, /Core\.normalizeImportPayload/);
+  assert.match(app, /Core\.mergeTasks/);
+  assert.match(app, /file\.text\(\)/);
+  assert.match(app, /function performImport\(/);
+  assert.match(app, /pendingReplace/);
+  assert.match(app, /settingsImportFile\.addEventListener\("change"/);
+  assert.match(app, /settingsImportReplace\.addEventListener\("click"/);
+  assert.match(app, /settingsImportCancel\.addEventListener\("click"/);
+
+  const importCode = app.slice(
+    app.indexOf("function readFileText("),
+    app.indexOf("function closeMenu(")
+  );
+  assert.ok(importCode.length > 0, "bloc import localisé");
+  assert.doesNotMatch(importCode, /innerHTML/);
+  assert.doesNotMatch(importCode, /insertAdjacentHTML/);
+
+  assert.match(styles, /\.settings__import\s*\{/);
+  assert.match(styles, /\.settings__import-warning/);
+  assert.match(styles, /\.settings__import-error/);
+});
+
 test("le panneau Paramètres est présent et accessible", () => {
   assert.match(html, /id="settings-open"[\s\S]*?aria-label="Paramètres"/);
   assert.match(html, /aria-haspopup="dialog"/);
