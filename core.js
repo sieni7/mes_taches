@@ -213,6 +213,43 @@
     };
   }
 
+  const IMPORT_MAX_TASKS = 10000;
+
+  function normalizeImportPayload(payload) {
+    if (Array.isArray(payload)) return payload;
+    if (payload && typeof payload === "object" && Array.isArray(payload.tasks)) {
+      return payload.tasks;
+    }
+    return null;
+  }
+
+  function mergeTasks(existing, incoming) {
+    const base = normalizeTasks(existing);
+    const source = normalizeTasks(incoming);
+    const seenTexts = new Set(base.map((task) => normalizeForSearch(task.text)));
+    const usedIds = new Set(base.map((task) => task.id));
+    const tasks = base.slice();
+    let added = 0;
+    let ignored = 0;
+
+    for (const task of source) {
+      const key = normalizeForSearch(task.text);
+      if (seenTexts.has(key)) {
+        ignored += 1;
+        continue;
+      }
+
+      let id = task.id;
+      while (usedIds.has(id)) id = makeId();
+      usedIds.add(id);
+      seenTexts.add(key);
+      tasks.push({ ...task, id });
+      added += 1;
+    }
+
+    return { tasks, added, ignored };
+  }
+
   return {
     makeId,
     normalizeForSearch,
@@ -233,5 +270,8 @@
     AFTER_ADD,
     SETTINGS_DEFAULTS,
     normalizeSettings,
+    IMPORT_MAX_TASKS,
+    normalizeImportPayload,
+    mergeTasks,
   };
 });
