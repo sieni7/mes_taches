@@ -1,7 +1,9 @@
 # Rapport d’audit — projet « Mes tâches »
 
+> **Document historique.** Il décrit l’état initial du projet ; certaines anomalies listées ont été corrigées depuis. Voir le [README](../README.md) pour l’état courant.
+
 **Date** : 12 décembre 2026  
-**Périmètre** : `index.html`, `styles.css`, `app.js`, `server.js`, métadonnées `.freebuff/`  
+**Périmètre** : `index.html`, `styles.css`, `app.js`, `server.js`, métadonnées d’un outil local  
 **Version auditée** : état initial, sauvegardé localement dans `OLD/` (archive non publiée) avant mise en œuvre du plan P0 → P2.  
 **Méthode** : revue statique du code, vérification syntaxique Node, analyse accessibilité/contrastes, revue sécurité du serveur.
 
@@ -30,7 +32,7 @@ Le cœur fonctionnel est propre, lisible et déjà doté d’une bonne base d’
 | `app.js` (551 l.) | Logique complète | IIFE, état en mémoire, `localStorage`, rendu par remplacement total |
 | `styles.css` (654 l.) | Design | Variables, dark mode auto, responsive, `prefers-reduced-motion` ; contrastes à revoir |
 | `server.js` (42 l.) | Serveur statique | Bind `127.0.0.1` ; validation de chemin et gestion d’erreurs insuffisantes |
-| `.freebuff/` | Métadonnées Freebuff Desktop | À exclure d’un futur commit |
+| Métadonnées d’outil | Fichier interne hors application | À exclure d’un futur commit |
 
 Aucun `README`, `package.json`, test, lint ou dépôt Git n’est présent. `node --check app.js` et `node --check server.js` passent sans erreur (Node v26.13.1).
 
@@ -86,7 +88,7 @@ Aucun `README`, `package.json`, test, lint ou dépôt Git n’est présent. `nod
 | Sévérité | Anomalie | Emplacement initial | Impact |
 |---|---|---|---|
 | Élevé si exposé | Traversée de répertoire par préfixe | `server.js:24` | `C:\projet_secret` passe `startsWith(ROOT)` |
-| Moyen | Fuite de fichiers internes | `server.js:29-37` | `GET /server.js`, `GET /.freebuff/project-id` |
+| Moyen | Fuite de fichiers internes | `server.js:29-37` | `GET /server.js`, `GET /<fichier-interne>` |
 | Moyen | Crash sur URL malformée | `server.js:20` | `decodeURIComponent` non protégé |
 | Faible | Méthodes non filtrées, pas d’en-têtes | `server.js:19-38` | Surface inutile, pas de CSP/nosniff |
 | Bon point | Bind `127.0.0.1` | `server.js:40` | Exposition réseau limitée |

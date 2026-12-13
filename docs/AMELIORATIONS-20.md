@@ -1,5 +1,7 @@
 # 20 améliorations UI/UX — projet « Mes tâches »
 
+> **Document de suivi.** Les statuts reflètent l’état aux dates indiquées ; voir le [README](../README.md) pour l’état courant.
+
 **Contexte** : audit de l’état initial conservé localement dans `OLD/` (archive non publiée).  
 **Mise à jour** : plan P0 → P2 exécuté ; les statuts ci-dessous reflètent l’état livré.  
 **12 décembre 2026** : ajout de la section « Paramètres », suivie dans `PLAN-PARAMETRES.md`.  
@@ -109,7 +111,7 @@ Suivi détaillé dans `PLAN-PARAMETRES.md` (décisions validées le 12 décembre
 
 | Lot | Contenu | Statut |
 |---:|---|---|
-| 1 | Coque Paramètres, miroir du thème, réinitialisation, export JSON | En cours |
+| 1 | Coque Paramètres, miroir du thème, réinitialisation, export JSON | Fait (2.1.0) |
 | 2 | Couleur d’accent : 6 presets (Indigo, Océan, Sapin, Prune, Terracotta, Rose) | Fait (2.1.0) |
 | 3 | Densité, taille du texte, progression, après-ajout, confirmation de suppression | Planifié |
 | 4 | Import JSON, finalisation « À propos », version 2.2.0 | Planifié |

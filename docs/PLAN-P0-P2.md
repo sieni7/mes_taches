@@ -1,5 +1,7 @@
 # Plan détaillé P0 → P2 — projet « Mes tâches »
 
+> **Document historique.** Ce plan décrit la trajectoire de mise à niveau du prototype et est conservé pour traçabilité. Voir le [README](../README.md) pour l’état courant.
+
 **Objectif** : transformer le prototype audité en application fiable, accessible et maintenable, sans framework ni dépendance runtime.
 
 **Référence** : `AUDIT.md` décrit l’état initial conservé localement dans `OLD/` (archive non publiée).
@@ -225,7 +227,7 @@
 
 **Critères d’acceptation**
 - Traversée → 403.
-- `/server.js` et `/.freebuff/project-id` → 404.
+- `/server.js` et `/<fichier-interne>` → 404.
 - URL malformée → 400, serveur toujours actif.
 - `POST /` → 405.
 - Assets normaux → 200 avec bon type.
