@@ -123,6 +123,7 @@
   let query = "";
   let storageError = "";
   let storageBroken = false;
+  let memoryDivergent = false;
   let pendingStorageRefresh = false;
   let history = [];
   let draggedId = null;
@@ -230,6 +231,19 @@
     storageBanner.hidden = true;
   }
 
+  function setMemoryDivergent(message) {
+    memoryDivergent = true;
+    storageError = message;
+    storageMessage.textContent = message;
+    storageBanner.hidden = false;
+  }
+
+  function clearMemoryDivergent() {
+    memoryDivergent = false;
+    storageError = "";
+    storageBanner.hidden = true;
+  }
+
   async function commit(mutator) {
     // R1 : Contrat transactionnel D1.
     // Ordre strict : verrou -> relecture -> mutation -> ecriture -> publication.
@@ -246,6 +260,16 @@
         // 2. Dans le callback du verrou, relire l'Etat courant du stockage.
         let base;
         const latest = readStore();
+        // B-07 : détecter divergence mémoire/stockage
+        if (latest.tasks) {
+          const memoryKey = Core.normalizeTasks(tasks).join(",");
+          const storageKey = Core.normalizeTasks(latest.tasks).join(",");
+          if (memoryKey !== storageKey) {
+            setMemoryDivergent("Divergence mémoire/stockage détectée en transaction.");
+            // Source canonique : le stockage l'emporte ; on resynchronise la mémoire.
+            tasks = latest.tasks;
+          }
+        }
         if (latest.tasks === null) {
           setStorageProblem(latest.error || "Lecture impossible.");
           return { ok: false, persisted: false, reason: "storage-unavailable" };
@@ -802,7 +826,17 @@
   function refreshFromStorage() {
     if (storageBroken) return;
     const latest = readStore();
-    if (latest.tasks) tasks = latest.tasks;
+    if (latest.tasks) {
+      // B-07 : détecter divergence entre mémoire et stockage
+      const memoryKey = Core.normalizeTasks(tasks).join(",");
+      const storageKey = Core.normalizeTasks(latest.tasks).join(",");
+      if (memoryKey !== storageKey) {
+        setMemoryDivergent("Divergence mémoire/stockage détectée — réinitialisation.");
+        // Source canonique : le stockage l'emporte ; on resynchronise.
+        tasks = latest.tasks;
+        pendingStorageRefresh = false;
+      }
+    }
     else if (latest.error) setStorageProblem(latest.error);
     pendingStorageRefresh = false;
   }
@@ -884,15 +918,18 @@ async function saveEditSync() {
     return { ok: true, persisted: true, reason: null };
 
   async function startEdit(task) {
-    if (editingId && (await saveEditSync()).ok === false) {
-      render();
-      requestAnimationFrame(() => {
-        const editor = list.querySelector(
-          `.item[data-id="${cssEscape(editingId)}"] .item__editor`
-        );
-        if (editor) editor.focus({ preventScroll: true });
-      });
-      return;
+    if (editingId) {
+      const result = await saveEditSync();
+      if (result.ok === false) {
+        render();
+        requestAnimationFrame(() => {
+          const editor = list.querySelector(
+            `.item[data-id="${cssEscape(editingId)}"] .item__editor`
+          );
+          if (editor) editor.focus({ preventScroll: true });
+        });
+        return;
+      }
     }
     editingId = task.id;
     editDraft = { id: task.id, value: task.text };
@@ -1079,10 +1116,10 @@ async function saveEditSync() {
         if (next && li.contains(next)) return;
         window.setTimeout(() => {
           if (editingId !== task.id) return;
-          const ok = saveEditSync();
+          const result = await saveEditSync();
           if (pendingStorageRefresh) refreshFromStorage();
           render();
-          if (!ok && editError) {
+          if (!result.ok && editError) {
             const editor = list.querySelector(
               `.item[data-id="${cssEscape(editError.id)}"] .item__editor`
             );
@@ -2190,7 +2227,11 @@ storageRetry.addEventListener("click", async () => {
           `.item[data-id="${cssEscape(editingId)}"]`
         );
         if (!(item && item.contains(event.target))) {
-          saveEditSync();
+          // B-04 : sauvegarde non bloquante mais prise en compte
+          saveEditSync().then(() => {
+            // Re-render after save attempt (whether success or failure)
+            render();
+          });
         }
       }
     },
