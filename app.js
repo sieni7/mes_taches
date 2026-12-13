@@ -839,7 +839,6 @@ async function saveEditSync() {
       editingId = null;
       editDraft = { id: null, value: "" };
       editError = null;
-      tasks = base;
       pendingStorageRefresh = false;
       return { ok: false, persisted: false, reason: "task-not-found" };
     }
@@ -856,6 +855,7 @@ async function saveEditSync() {
     const previous = task.text;
     if (value !== previous) {
       // Use commit for the mutation, which ensures persistence.
+      // B-01 : la mémoire (tasks) n'est mise à jour qu'après persistance confirmée.
       const result = await commit((current) => {
         const idx = current.findIndex((item) => item.id === id);
         if (idx === -1) return current;
@@ -863,28 +863,25 @@ async function saveEditSync() {
         return current;
       });
       if (!result.ok) {
-        // Restore the previous state since the commit failed
-        // The invariant ok === true ⇒ persisted === true ensures we don't have
-        // a success without persistence, so we need to handle the failure case.
-        // The task text has already been modified in memory by the mutator,
-        // but since write failed, we need to restore.
-        // However, the commit mutator directly modified the `current` array,
-        // which is a copy read from storage. In memory-only mode (storageBroken),
-        // this is the actual tasks array. We need to be careful here.
-        // For now, we just announce the failure and return.
+        // Échec de persistance : on NE PASSE pas à tasks = base.
+        // On laisse editingId en place pour que l'utilisateur puisse réessayer.
         if (storageError) clearStorageProblem();
+        render();
         return { ok: false, persisted: false, reason: "storage-unavailable" };
       }
-      // Success: the mutation was applied and persisted.
+      // Succès : la mutation a été appliquée et persistée.
+      // B-01 : uniquement ici, après confirmation de persistance,
+      // on peut mettre à jour la mémoire.
+      tasks = base;
     }
+    // B-01 : si value === previous, rien n'a changé en mémoire,
+    // la état est déjà cohérent ; on ne redéfinit pas tasks inutilement.
 
-    tasks = base;
     editingId = null;
     editDraft = { id: null, value: "" };
     editError = null;
     pendingStorageRefresh = false;
     return { ok: true, persisted: true, reason: null };
-  }
 
   async function startEdit(task) {
     if (editingId && (await saveEditSync()).ok === false) {
@@ -921,8 +918,8 @@ async function saveEditSync() {
     render();
   }
 
-  function commitEdit() {
-    const ok = saveEditSync();
+  async function commitEdit() {
+    const ok = await saveEditSync();
     if (pendingStorageRefresh) refreshFromStorage();
     render();
     if (!ok && editError) {
@@ -1071,7 +1068,9 @@ async function saveEditSync() {
         }
       });
 
-      save.addEventListener("click", commitEdit);
+      save.addEventListener("click", async () => {
+      await commitEdit();
+    });
       cancel.addEventListener("click", cancelEdit);
 
       li.addEventListener("focusout", (event) => {
