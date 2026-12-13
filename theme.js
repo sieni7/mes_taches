@@ -61,6 +61,40 @@
     return value;
   }
 
+  const DENSITIES = ["comfortable", "compact"];
+  const FONT_SCALES = [100, 112, 125];
+
+  function fallbackAppearance(data) {
+    const raw = data && typeof data === "object" ? data : {};
+    const scale = Number(raw.fontScale);
+    return {
+      density: DENSITIES.includes(raw.density) ? raw.density : "comfortable",
+      fontScale: FONT_SCALES.includes(scale) ? scale : 100,
+    };
+  }
+
+  function readSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      const data = raw ? JSON.parse(raw) : null;
+      if (window.TodoCore && typeof window.TodoCore.normalizeSettings === "function") {
+        return window.TodoCore.normalizeSettings(data);
+      }
+      return fallbackAppearance(data);
+    } catch {
+      return fallbackAppearance(null);
+    }
+  }
+
+  function applyAppearance(settings) {
+    const source = settings && typeof settings === "object" ? settings : readSettings();
+    const { density, fontScale } = fallbackAppearance(source);
+    const root = document.documentElement;
+    root.dataset.density = density;
+    root.dataset.fontScale = String(fontScale);
+    return { density, fontScale };
+  }
+
   function set(preference) {
     if (!CHOICES.includes(preference)) return read();
     try {
@@ -75,6 +109,7 @@
   const preference = read();
   apply(preference);
   applyAccent(readAccent());
+  applyAppearance(readSettings());
 
   try {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -90,5 +125,5 @@
     // matchMedia indisponible : on conserve le dernier thème appliqué.
   }
 
-  window.TodoTheme = { KEY, SETTINGS_KEY, CHOICES, ACCENTS, read, readAccent, resolve, apply, applyAccent, set };
+  window.TodoTheme = { KEY, SETTINGS_KEY, CHOICES, ACCENTS, DENSITIES, FONT_SCALES, read, readAccent, readSettings, resolve, apply, applyAccent, applyAppearance, set };
 })();

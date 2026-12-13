@@ -643,6 +643,7 @@ body {
 
 .filters {
   display: flex;
+  flex-wrap: wrap;
   gap: 3px;
   padding: 3px;
   background: var(--surface-2);
@@ -1970,6 +1971,42 @@ body {
 @keyframes float {
   0%, 100% { transform: translateY(0); }
   50%      { transform: translateY(-6px); }
+}
+
+/* --- Densité et échelle de texte ---------------------------------------- */
+:root[data-density="compact"] .app {
+  padding: 24px;
+}
+
+:root[data-density="compact"] .app__header {
+  margin-bottom: 16px;
+}
+
+:root[data-density="compact"] .toolbar {
+  margin: 16px 0 8px;
+}
+
+:root[data-density="compact"] .item {
+  padding: 6px 10px;
+  margin-bottom: 6px;
+}
+
+:root[data-density="compact"] .item__body {
+  padding-top: 6px;
+}
+
+:root[data-font-scale="112"] {
+  font-size: 112%;
+}
+
+:root[data-font-scale="125"] {
+  font-size: 125%;
+}
+
+@media (max-width: 640px) {
+  :root[data-density="compact"] .app {
+    padding: 20px 14px;
+  }
 }
 
 /* --- Responsive : mobile (< 640px) -------------------------------------- */

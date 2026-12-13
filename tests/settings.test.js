@@ -213,6 +213,57 @@ test("les actions du panneau Paramètres sont des boutons soignés", () => {
   assert.match(styles, /\.settings__step\s*\{/);
 });
 
+test("la densité et l’échelle de texte sont proposées dans les paramètres", () => {
+  for (const value of Core.DENSITIES) {
+    assert.ok(
+      html.includes(`name="settings-density" value="${value}"`),
+      `densité ${value}`
+    );
+  }
+  for (const value of Core.FONT_SCALES) {
+    assert.ok(
+      html.includes(`name="settings-font-scale" value="${value}"`),
+      `échelle ${value}`
+    );
+  }
+
+  assert.match(app, /function syncSettingsAppearance\(/);
+  assert.match(app, /settingsDensity\.addEventListener\("change"/);
+  assert.match(app, /settingsFontScale\.addEventListener\("change"/);
+  assert.match(app, /saveSettings\(\{ \.\.\.settings, density: radio\.value \}\)/);
+  assert.match(app, /saveSettings\(\{ \.\.\.settings, fontScale: Number\(radio\.value\) \}\)/);
+});
+
+test("la densité et l’échelle sont appliquées avant les styles", () => {
+  assert.match(theme, /function readSettings\(/);
+  assert.match(theme, /normalizeSettings/);
+  assert.match(theme, /function applyAppearance\(/);
+  assert.match(theme, /dataset\.density/);
+  assert.match(theme, /dataset\.fontScale/);
+  assert.match(theme, /applyAppearance\(readSettings\(\)\)/);
+  assert.match(theme, /applyAppearance, set/);
+  assert.match(app, /Theme\.applyAppearance\(settings\)/);
+});
+
+test("les styles de densité et d’échelle préservent les cibles tactiles", () => {
+  assert.match(
+    styles,
+    /:root\[data-density="compact"\] \.item\s*\{[^}]*padding:\s*6px 10px[^}]*margin-bottom:\s*6px/
+  );
+  assert.match(styles, /:root\[data-font-scale="112"\]\s*\{[^}]*font-size:\s*112%/);
+  assert.match(styles, /:root\[data-font-scale="125"\]\s*\{[^}]*font-size:\s*125%/);
+
+  assert.doesNotMatch(styles, /\[data-density="compact"\][^{]*\.item__check[^{]*\{/);
+  assert.doesNotMatch(styles, /\[data-density="compact"\][^{]*\.icon-button[^{]*\{/);
+  assert.doesNotMatch(styles, /\[data-density="compact"\][^{]*\.item__handle[^{]*\{/);
+
+  const check = cssBlock(".item__check");
+  const width = Number((check.match(/width:\s*(\d+)px/) || [])[1]);
+  const height = Number((check.match(/height:\s*(\d+)px/) || [])[1]);
+  assert.ok(width >= 44, `case largeur ${width}px`);
+  assert.ok(height >= 44, `case hauteur ${height}px`);
+});
+
 test("le panneau Paramètres est présent et accessible", () => {
   assert.match(html, /id="settings-open"[\s\S]*?aria-label="Paramètres"/);
   assert.match(html, /aria-haspopup="dialog"/);

@@ -52,6 +52,8 @@
   const settingsClose = document.getElementById("settings-close");
   const settingsTheme = document.getElementById("settings-theme");
   const settingsAccent = document.getElementById("settings-accent");
+  const settingsDensity = document.getElementById("settings-density");
+  const settingsFontScale = document.getElementById("settings-font-scale");
   const settingsExport = document.getElementById("settings-export");
   const settingsShortcuts = document.getElementById("settings-shortcuts");
   const settingsVersion = document.getElementById("settings-version");
@@ -310,6 +312,20 @@
     announce(`Couleur d’accent : ${ACCENT_NAMES[accent]}.`);
   }
 
+  const DENSITY_NAMES = {
+    comfortable: "Confortable",
+    compact: "Compact",
+  };
+
+  function syncSettingsAppearance() {
+    for (const radio of settingsDensity.querySelectorAll('input[name="settings-density"]')) {
+      radio.checked = radio.value === settings.density;
+    }
+    for (const radio of settingsFontScale.querySelectorAll('input[name="settings-font-scale"]')) {
+      radio.checked = radio.value === String(settings.fontScale);
+    }
+  }
+
   function loadSettings() {
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
@@ -324,6 +340,9 @@
     persist(SETTINGS_KEY, JSON.stringify(settings));
     if (Theme && typeof Theme.applyAccent === "function") {
       Theme.applyAccent(settings.accent);
+    }
+    if (Theme && typeof Theme.applyAppearance === "function") {
+      Theme.applyAppearance(settings);
     }
     return settings;
   }
@@ -373,6 +392,7 @@
     saveSettings(Core.SETTINGS_DEFAULTS);
     selectTheme("auto", { quiet: true });
     syncSettingsAccent();
+    syncSettingsAppearance();
     syncSettingsInfo();
     setSettingsStatus("Réglages réinitialisés.");
     announce("Réglages réinitialisés.");
@@ -385,6 +405,7 @@
     saveSettings(snapshot.settings);
     selectTheme(snapshot.theme, { quiet: true });
     syncSettingsAccent();
+    syncSettingsAppearance();
     syncSettingsInfo();
     setSettingsStatus("Réinitialisation annulée.");
     announce("Réinitialisation annulée.");
@@ -398,6 +419,7 @@
     hideSettingsUndo();
     syncSettingsTheme();
     syncSettingsAccent();
+    syncSettingsAppearance();
     syncSettingsInfo();
     settingsDialog.showModal();
     requestAnimationFrame(() => settingsClose.focus({ preventScroll: true }));
@@ -1527,6 +1549,20 @@
     if (radio) selectAccent(radio.value);
   });
 
+  settingsDensity.addEventListener("change", (event) => {
+    const radio = event.target.closest('input[name="settings-density"]');
+    if (!radio) return;
+    saveSettings({ ...settings, density: radio.value });
+    announce(`Densité : ${DENSITY_NAMES[settings.density]}.`);
+  });
+
+  settingsFontScale.addEventListener("change", (event) => {
+    const radio = event.target.closest('input[name="settings-font-scale"]');
+    if (!radio) return;
+    saveSettings({ ...settings, fontScale: Number(radio.value) });
+    announce(`Taille du texte : ${settings.fontScale} %.`);
+  });
+
   settingsOpen.addEventListener("click", openSettings);
 
   settingsDialog.addEventListener("click", (event) => {
@@ -1880,8 +1916,12 @@
       settings = loadSettings();
       syncSettingsTheme();
       syncSettingsAccent();
+      syncSettingsAppearance();
       if (Theme && typeof Theme.applyAccent === "function") {
         Theme.applyAccent(settings.accent);
+      }
+      if (Theme && typeof Theme.applyAppearance === "function") {
+        Theme.applyAppearance(settings);
       }
       syncSettingsInfo();
       if (event.key === SETTINGS_KEY) return;
@@ -1912,6 +1952,7 @@
   syncThemeButtons();
   syncSettingsTheme();
   syncSettingsAccent();
+  syncSettingsAppearance();
   syncSettingsInfo();
   render();
 

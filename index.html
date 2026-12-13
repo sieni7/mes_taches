@@ -375,6 +375,40 @@
           </div>
           <p class="settings__help">La couleur s’applique aux boutons et aux mises en avant.</p>
         </fieldset>
+        <fieldset class="settings__group">
+          <legend class="settings__legend">Densité</legend>
+          <div class="segmented" id="settings-density">
+            <label class="segmented__option">
+              <input type="radio" name="settings-density" value="comfortable" checked />
+              <span>Confortable</span>
+            </label>
+            <label class="segmented__option">
+              <input type="radio" name="settings-density" value="compact" />
+              <span>Compact</span>
+            </label>
+          </div>
+          <p class="settings__help">
+            Compact réduit les espacements. Les zones tactiles restent à 44 px minimum.
+          </p>
+        </fieldset>
+        <fieldset class="settings__group">
+          <legend class="settings__legend">Taille du texte</legend>
+          <div class="segmented" id="settings-font-scale">
+            <label class="segmented__option">
+              <input type="radio" name="settings-font-scale" value="100" checked />
+              <span>100 %</span>
+            </label>
+            <label class="segmented__option">
+              <input type="radio" name="settings-font-scale" value="112" />
+              <span>112 %</span>
+            </label>
+            <label class="segmented__option">
+              <input type="radio" name="settings-font-scale" value="125" />
+              <span>125 %</span>
+            </label>
+          </div>
+          <p class="settings__help">Agrandit tout le texte de l’application.</p>
+        </fieldset>
       </section>
 
       <section class="settings" aria-labelledby="settings-data">
