@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Une liste de tâches simple, rapide et accessible, qui fonctionne hors ligne." />
+  <meta name="theme-color" id="theme-color" content="#eef2f7" />
+  <title>Mes tâches</title>
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <script src="core.js"></script>
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="app">
+    <header class="app__header">
+      <div class="app__top">
+        <div class="app__heading">
+          <h1>Mes tâches</h1>
+          <p class="app__date" id="date"></p>
+        </div>
+        <div class="app__controls">
+          <div class="theme-switch" id="theme-options" role="group" aria-label="Thème">
+            <button
+              type="button"
+              class="theme-switch__button is-active"
+              data-theme-choice="auto"
+              aria-pressed="true"
+              title="Suivre le thème du système"
+            >Auto</button>
+            <button
+              type="button"
+              class="theme-switch__button"
+              data-theme-choice="light"
+              aria-pressed="false"
+            >Clair</button>
+            <button
+              type="button"
+              class="theme-switch__button"
+              data-theme-choice="dark"
+              aria-pressed="false"
+            >Sombre</button>
+          </div>
+          <button
+            type="button"
+            class="icon-button"
+            id="settings-open"
+            aria-label="Paramètres"
+            aria-haspopup="dialog"
+            title="Paramètres"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="3.2" stroke="currentColor" stroke-width="1.7" />
+              <path
+                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="progress" id="progress" hidden>
+        <progress class="progress__track" id="progress-bar" max="100" value="0" aria-label="Progression">0 %</progress>
+        <span class="progress__label" id="progress-label">0 %</span>
+      </div>
+    </header>
+
+    <div class="banner" id="storage-banner" hidden role="alert">
+      <p class="banner__text" id="storage-message">
+        Sauvegarde impossible — vos changements risquent d’être perdus.
+      </p>
+      <div class="banner__actions">
+        <button type="button" class="button button--small" id="storage-retry">Réessayer</button>
+        <button type="button" class="link" id="storage-export">Exporter mes tâches</button>
+      </div>
+    </div>
+
+    <form class="form" id="task-form" autocomplete="off" novalidate>
+      <label class="sr-only" for="task-input">Nouvelle tâche</label>
+      <input
+        id="task-input"
+        class="form__input"
+        type="text"
+        placeholder="Que voulez-vous faire ?"
+        maxlength="120"
+        required
+        aria-describedby="hint form-error"
+      />
+      <button type="submit" class="form__button">Ajouter</button>
+    </form>
+    <p class="hint" id="hint">Appuyez sur « / » pour revenir au champ, « Ctrl+K » pour rechercher, « ? » pour l’aide.</p>
+    <p class="form-error" id="form-error" role="alert" hidden></p>
+
+    <div class="toolbar">
+      <div class="filters" id="filters" role="group" aria-label="Filtres">
+        <button type="button" class="filters__button is-active" data-filter="all" aria-pressed="true">
+          Toutes <span class="filters__count" data-count="all">0</span>
+        </button>
+        <button type="button" class="filters__button" data-filter="active" aria-pressed="false">
+          À faire <span class="filters__count" data-count="active">0</span>
+        </button>
+        <button type="button" class="filters__button" data-filter="done" aria-pressed="false">
+          Terminées <span class="filters__count" data-count="done">0</span>
+        </button>
+      </div>
+      <div class="sort">
+        <span class="sort__label" id="sort-label">Trier par</span>
+        <div class="sort__control">
+          <button
+            type="button"
+            class="sort__trigger"
+            id="sort-trigger"
+            aria-haspopup="listbox"
+            aria-expanded="false"
+            aria-controls="sort-menu"
+            aria-labelledby="sort-label sort-value"
+          >
+            <svg class="sort__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"
+                    stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                    stroke-linejoin="round" />
+            </svg>
+            <span class="sort__value" id="sort-value">Mon ordre</span>
+            <svg class="sort__chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <ul class="sort__menu" id="sort-menu" role="listbox" aria-labelledby="sort-label" hidden>
+            <li class="sort__option is-selected" role="option" data-sort="manual"
+                aria-selected="true" tabindex="-1">
+              <span class="sort__option-text">
+                <span class="sort__option-label">Mon ordre</span>
+                <span class="sort__option-hint">Glisser-déposer</span>
+              </span>
+              <svg class="sort__check" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="m5 12.5 4.5 4.5L19 7" stroke="currentColor" stroke-width="2.2"
+                      stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </li>
+            <li class="sort__option" role="option" data-sort="new"
+                aria-selected="false" tabindex="-1">
+              <span class="sort__option-text">
+                <span class="sort__option-label">Plus récentes</span>
+                <span class="sort__option-hint">Date de création</span>
+              </span>
+              <svg class="sort__check" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="m5 12.5 4.5 4.5L19 7" stroke="currentColor" stroke-width="2.2"
+                      stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </li>
+            <li class="sort__option" role="option" data-sort="old"
+                aria-selected="false" tabindex="-1">
+              <span class="sort__option-text">
+                <span class="sort__option-label">Plus anciennes</span>
+                <span class="sort__option-hint">Date de création</span>
+              </span>
+              <svg class="sort__check" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="m5 12.5 4.5 4.5L19 7" stroke="currentColor" stroke-width="2.2"
+                      stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </li>
+            <li class="sort__option" role="option" data-sort="todo"
+                aria-selected="false" tabindex="-1">
+              <span class="sort__option-text">
+                <span class="sort__option-label">À faire d’abord</span>
+                <span class="sort__option-hint">Tâches actives en haut</span>
+              </span>
+              <svg class="sort__check" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="m5 12.5 4.5 4.5L19 7" stroke="currentColor" stroke-width="2.2"
+                      stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="sort-note" id="sort-note" hidden>
+      <span>Le réordonnancement est disponible dans le tri « Mon ordre ».</span>
+      <button type="button" class="link" id="sort-reset">Revenir à mon ordre</button>
+    </div>
+
+    <div class="search">
+      <label class="sr-only" for="search">Rechercher une tâche</label>
+      <input
+        id="search"
+        class="search__input"
+        type="search"
+        placeholder="Rechercher…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button type="button" class="search__clear" id="search-clear" aria-label="Effacer la recherche" hidden>✕</button>
+    </div>
+    <p class="sr-only" id="search-status" role="status" aria-live="polite"></p>
+
+    <div class="list-container" id="task-list"></div>
+
+    <div class="empty" id="empty" hidden>
+      <svg class="empty__icon" width="80" height="80" viewBox="0 0 24 24" fill="none"
+           stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+           stroke-linejoin="round" aria-hidden="true">
+        <defs>
+          <linearGradient id="emptyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#287dff" />
+            <stop offset="100%" stop-color="#8b5cf6" />
+          </linearGradient>
+        </defs>
+        <rect x="2" y="3" width="20" height="16" rx="4" stroke="url(#emptyGrad)" />
+        <path d="M6 7h12M6 11h10M6 15h7" stroke="url(#emptyGrad)" stroke-linecap="round" />
+        <path d="M4 3h16v1a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" stroke="url(#emptyGrad)" />
+      </svg>
+      <p class="empty__text" id="empty-text">Aucune tâche pour le moment.</p>
+      <p class="empty__sub" id="empty-sub">Ajoutez-en une ci-dessus.</p>
+    </div>
+
+    <footer class="app__footer">
+      <span id="counter">0 tâche</span>
+      <div class="app__footer-actions">
+        <button
+          type="button"
+          class="link"
+          id="shortcuts-open"
+          aria-haspopup="dialog"
+          aria-keyshortcuts="?"
+        >Raccourcis</button>
+        <button type="button" class="link" id="clear-done" hidden>Effacer les terminées</button>
+      </div>
+    </footer>
+  </main>
+
+  <dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-note">
+    <form method="dialog" class="dialog__form">
+      <h2 class="dialog__title" id="confirm-title">Effacer les tâches terminées ?</h2>
+      <p class="dialog__note" id="confirm-note">Cette action peut être annulée juste après.</p>
+      <div class="dialog__actions">
+        <button type="submit" value="cancel" class="button button--ghost" id="confirm-no">Annuler</button>
+        <button type="submit" value="confirm" class="button button--danger" id="confirm-yes">Effacer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="shortcuts-dialog" aria-labelledby="shortcuts-title">
+    <form method="dialog" class="dialog__form">
+      <h2 class="dialog__title" id="shortcuts-title">Raccourcis clavier</h2>
+      <p class="dialog__note">Disponibles hors d’un champ de saisie.</p>
+      <dl class="shortcuts">
+        <div class="shortcuts__row">
+          <dt><kbd>/</kbd></dt>
+          <dd>Aller au champ d’ajout</dd>
+        </div>
+        <div class="shortcuts__row">
+          <dt><kbd>Ctrl</kbd> + <kbd>K</kbd></dt>
+          <dd>Rechercher</dd>
+        </div>
+        <div class="shortcuts__row">
+          <dt><kbd>Ctrl</kbd> + <kbd>Z</kbd></dt>
+          <dd>Annuler la dernière action</dd>
+        </div>
+        <div class="shortcuts__row">
+          <dt><kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd></dt>
+          <dd>Déplacer une tâche</dd>
+        </div>
+        <div class="shortcuts__row">
+          <dt><kbd>Entrée</kbd> / <kbd>F2</kbd></dt>
+          <dd>Modifier la tâche sélectionnée</dd>
+        </div>
+        <div class="shortcuts__row">
+          <dt><kbd>?</kbd></dt>
+          <dd>Ouvrir cette aide</dd>
+        </div>
+        <div class="shortcuts__row">
+          <dt><kbd>Échap</kbd></dt>
+          <dd>Fermer un menu ou une fenêtre</dd>
+        </div>
+      </dl>
+      <div class="dialog__actions">
+        <button type="submit" class="button" id="shortcuts-close">Fermer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog dialog--settings" id="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog" class="dialog__form">
+      <header class="dialog__header">
+        <h2 class="dialog__title" id="settings-title">Paramètres</h2>
+        <button type="submit" class="dialog__close" id="settings-close">
+          <svg class="button__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path
+              d="m6 6 12 12M18 6 6 18"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
+          <span>Fermer</span>
+        </button>
+      </header>
+
+      <section class="settings" aria-labelledby="settings-appearance">
+        <h3 class="settings__heading" id="settings-appearance">
+          <span class="settings__step" aria-hidden="true">1</span>
+          <span>Apparence</span>
+        </h3>
+        <fieldset class="settings__group">
+          <legend class="settings__legend">Thème</legend>
+          <div class="segmented" id="settings-theme">
+            <label class="segmented__option">
+              <input type="radio" name="settings-theme" value="auto" checked />
+              <span>Auto</span>
+            </label>
+            <label class="segmented__option">
+              <input type="radio" name="settings-theme" value="light" />
+              <span>Clair</span>
+            </label>
+            <label class="segmented__option">
+              <input type="radio" name="settings-theme" value="dark" />
+              <span>Sombre</span>
+            </label>
+          </div>
+          <p class="settings__help">Auto suit le thème de votre système.</p>
+        </fieldset>
+        <fieldset class="settings__group">
+          <legend class="settings__legend">Couleur d’accent</legend>
+          <div class="accent-grid" id="settings-accent">
+            <label class="accent-option" data-accent-choice="indigo">
+              <input type="radio" name="settings-accent" value="indigo" checked />
+              <span class="accent-option__body">
+                <span class="accent-option__dot" aria-hidden="true"></span>
+                <span class="accent-option__name">Indigo</span>
+              </span>
+            </label>
+            <label class="accent-option" data-accent-choice="ocean">
+              <input type="radio" name="settings-accent" value="ocean" />
+              <span class="accent-option__body">
+                <span class="accent-option__dot" aria-hidden="true"></span>
+                <span class="accent-option__name">Océan</span>
+              </span>
+            </label>
+            <label class="accent-option" data-accent-choice="sapin">
+              <input type="radio" name="settings-accent" value="sapin" />
+              <span class="accent-option__body">
+                <span class="accent-option__dot" aria-hidden="true"></span>
+                <span class="accent-option__name">Sapin</span>
+              </span>
+            </label>
+            <label class="accent-option" data-accent-choice="prune">
+              <input type="radio" name="settings-accent" value="prune" />
+              <span class="accent-option__body">
+                <span class="accent-option__dot" aria-hidden="true"></span>
+                <span class="accent-option__name">Prune</span>
+              </span>
+            </label>
+            <label class="accent-option" data-accent-choice="terracotta">
+              <input type="radio" name="settings-accent" value="terracotta" />
+              <span class="accent-option__body">
+                <span class="accent-option__dot" aria-hidden="true"></span>
+                <span class="accent-option__name">Terracotta</span>
+              </span>
+            </label>
+            <label class="accent-option" data-accent-choice="rose">
+              <input type="radio" name="settings-accent" value="rose" />
+              <span class="accent-option__body">
+                <span class="accent-option__dot" aria-hidden="true"></span>
+                <span class="accent-option__name">Rose</span>
+              </span>
+            </label>
+          </div>
+          <p class="settings__help">La couleur s’applique aux boutons et aux mises en avant.</p>
+        </fieldset>
+      </section>
+
+      <section class="settings" aria-labelledby="settings-data">
+        <h3 class="settings__heading" id="settings-data">
+          <span class="settings__step" aria-hidden="true">2</span>
+          <span>Données</span>
+        </h3>
+        <button
+          type="button"
+          class="button settings__action"
+          id="settings-export"
+          aria-describedby="settings-export-help"
+        >
+          <svg class="button__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path
+              d="M12 3v12m0 0 4-4m-4 4-4-4M5 20h14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span>Exporter mes tâches (JSON)</span>
+        </button>
+        <p class="settings__help" id="settings-export-help">
+          Télécharge une sauvegarde datée. Vos tâches restent sur cet appareil.
+        </p>
+      </section>
+
+      <section class="settings" aria-labelledby="settings-about">
+        <h3 class="settings__heading" id="settings-about">
+          <span class="settings__step" aria-hidden="true">3</span>
+          <span>À propos</span>
+        </h3>
+        <dl class="settings__meta">
+          <div>
+            <dt>Version</dt>
+            <dd id="settings-version">2.1.0</dd>
+          </div>
+          <div>
+            <dt>Auteur</dt>
+            <dd>Oulai Siéni</dd>
+          </div>
+          <div>
+            <dt>Licence</dt>
+            <dd>MIT</dd>
+          </div>
+          <div>
+            <dt>Tâches</dt>
+            <dd id="settings-count">0</dd>
+          </div>
+          <div>
+            <dt>Stockage local</dt>
+            <dd id="settings-storage">OK</dd>
+          </div>
+        </dl>
+        <p class="settings__copyright">© Déc 2026 Oulai Siéni · Licence MIT</p>
+        <button type="button" class="link" id="settings-shortcuts" aria-haspopup="dialog">
+          Voir les raccourcis clavier
+        </button>
+      </section>
+
+      <div class="settings__reset">
+        <button type="button" class="link" id="settings-reset">
+          Réinitialiser les réglages
+        </button>
+      </div>
+      <div class="settings__confirm" id="settings-reset-confirm" hidden>
+        <p class="settings__confirm-text">
+          Réinitialiser le thème et les préférences ? Les tâches ne sont pas modifiées.
+        </p>
+        <div class="settings__confirm-actions">
+          <button type="button" class="button button--ghost button--small" id="settings-reset-cancel">
+            Annuler
+          </button>
+          <button type="button" class="button button--danger button--small" id="settings-reset-yes">
+            Réinitialiser
+          </button>
+        </div>
+      </div>
+      <div class="settings__undo" id="settings-undo" hidden>
+        <span id="settings-undo-text">Réglages réinitialisés.</span>
+        <button type="button" class="link" id="settings-undo-button">Annuler</button>
+      </div>
+
+      <p class="sr-only" id="settings-status" role="status" aria-live="polite"></p>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" hidden>
+    <span class="toast__text" id="toast-text"></span>
+    <button type="button" class="toast__action" id="toast-action" hidden>Annuler</button>
+    <button type="button" class="toast__close" id="toast-close" aria-label="Fermer la notification">✕</button>
+  </div>
+
+  <p class="sr-only" id="live" role="status" aria-live="polite"></p>
+
+  <script src="app.js"></script>
+</body>
+</html>

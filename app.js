@@ -1,0 +1,1925 @@
+(() => {
+  "use strict";
+
+  const Core = window.TodoCore;
+  if (!Core) {
+    console.error("TodoCore introuvable : core.js doit être chargé avant app.js.");
+    return;
+  }
+
+  const Theme = window.TodoTheme;
+  const STORAGE_KEY = "taches.v1";
+  const SORT_KEY = "taches.tri.v1";
+  const FILTER_KEY = "taches.filtre.v1";
+  const GROUPS_KEY = "taches.groupes.v1";
+  const SETTINGS_KEY = "taches.parametres.v1";
+  const APP_VERSION = "2.1.0";
+  const LOCK_NAME = "taches.store";
+  const FILTERS = ["all", "active", "done"];
+  const SORTS = ["manual", "new", "old", "todo"];
+  const SORT_LABELS = {
+    manual: "Mon ordre",
+    new: "Plus récentes",
+    old: "Plus anciennes",
+    todo: "À faire d’abord",
+  };
+
+  const form = document.getElementById("task-form");
+  const formButton = form.querySelector(".form__button");
+  const input = document.getElementById("task-input");
+  const formError = document.getElementById("form-error");
+  const list = document.getElementById("task-list");
+  const empty = document.getElementById("empty");
+  const emptyText = document.getElementById("empty-text");
+  const emptySub = document.getElementById("empty-sub");
+  const counter = document.getElementById("counter");
+  const filters = document.getElementById("filters");
+  const sortTrigger = document.getElementById("sort-trigger");
+  const sortValue = document.getElementById("sort-value");
+  const sortMenu = document.getElementById("sort-menu");
+  const sortNote = document.getElementById("sort-note");
+  const sortNoteText = sortNote.querySelector("span");
+  const sortReset = document.getElementById("sort-reset");
+  const search = document.getElementById("search");
+  const searchClear = document.getElementById("search-clear");
+  const searchStatus = document.getElementById("search-status");
+  const clearDone = document.getElementById("clear-done");
+  const shortcutsOpen = document.getElementById("shortcuts-open");
+  const shortcutsDialog = document.getElementById("shortcuts-dialog");
+  const shortcutsClose = document.getElementById("shortcuts-close");
+  const settingsOpen = document.getElementById("settings-open");
+  const settingsDialog = document.getElementById("settings-dialog");
+  const settingsClose = document.getElementById("settings-close");
+  const settingsTheme = document.getElementById("settings-theme");
+  const settingsAccent = document.getElementById("settings-accent");
+  const settingsExport = document.getElementById("settings-export");
+  const settingsShortcuts = document.getElementById("settings-shortcuts");
+  const settingsVersion = document.getElementById("settings-version");
+  const settingsCount = document.getElementById("settings-count");
+  const settingsStorage = document.getElementById("settings-storage");
+  const settingsStatus = document.getElementById("settings-status");
+  const settingsReset = document.getElementById("settings-reset");
+  const settingsResetConfirm = document.getElementById("settings-reset-confirm");
+  const settingsResetYes = document.getElementById("settings-reset-yes");
+  const settingsResetCancel = document.getElementById("settings-reset-cancel");
+  const settingsUndo = document.getElementById("settings-undo");
+  const settingsUndoText = document.getElementById("settings-undo-text");
+  const settingsUndoButton = document.getElementById("settings-undo-button");
+  const themeOptions = document.getElementById("theme-options");
+  const dateEl = document.getElementById("date");
+  const progress = document.getElementById("progress");
+  const progressBar = document.getElementById("progress-bar");
+  const progressLabel = document.getElementById("progress-label");
+  const storageBanner = document.getElementById("storage-banner");
+  const storageMessage = document.getElementById("storage-message");
+  const storageRetry = document.getElementById("storage-retry");
+  const storageExport = document.getElementById("storage-export");
+  const confirmDialog = document.getElementById("confirm-dialog");
+  const confirmTitle = document.getElementById("confirm-title");
+  const confirmNo = document.getElementById("confirm-no");
+  const toast = document.getElementById("toast");
+  const toastText = document.getElementById("toast-text");
+  const toastAction = document.getElementById("toast-action");
+  const toastClose = document.getElementById("toast-close");
+  const live = document.getElementById("live");
+
+  const CHECK_ICON =
+    '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">' +
+    '<path d="M3 7.3 5.8 10.1 11 4.1" stroke="currentColor" stroke-width="2.2" ' +
+    'stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  const PENCIL_ICON =
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z" stroke="currentColor" ' +
+    'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="m13.5 7.5 3 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+
+  const CHEVRON_ICON =
+    '<svg class="group__chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+    'stroke-linejoin="round"/></svg>';
+
+  let tasks = [];
+  let filter = loadChoice(FILTER_KEY, FILTERS, "all");
+  let sort = loadChoice(SORT_KEY, SORTS, "manual");
+  let groupsCollapsed = loadGroups();
+  let query = "";
+  let storageError = "";
+  let storageBroken = false;
+  let pendingStorageRefresh = false;
+  let history = [];
+  let draggedId = null;
+  let overId = null;
+  let overAfter = false;
+  let openMenuId = null;
+  let editingId = null;
+  let editDraft = { id: null, value: "" };
+  let editError = null;
+  let onToastAction = null;
+  let toastTimer = null;
+  let hideTimer = null;
+  let toastRemaining = 0;
+  let toastStartedAt = 0;
+  let toastPaused = false;
+  let dateTimer = null;
+  let themePreference = Theme ? Theme.read() : "auto";
+  let settings = loadSettings();
+  let shortcutsReturnFocus = null;
+  let resetSnapshot = null;
+
+  const cssEscape = (value) =>
+    window.CSS && typeof CSS.escape === "function"
+      ? CSS.escape(String(value))
+      : String(value).replace(/["\\]/g, "\\$&");
+
+  function loadChoice(key, allowed, fallback) {
+    try {
+      const value = localStorage.getItem(key);
+      return allowed.includes(value) ? value : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function persist(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Le bandeau de stockage couvre déjà les échecs d'écriture des tâches.
+    }
+  }
+
+  function loadGroups() {
+    try {
+      const raw = localStorage.getItem(GROUPS_KEY);
+      const data = raw ? JSON.parse(raw) : null;
+      return {
+        active: Boolean(data && data.active),
+        done: Boolean(data && data.done),
+      };
+    } catch {
+      return { active: false, done: false };
+    }
+  }
+
+  function persistGroups() {
+    persist(GROUPS_KEY, JSON.stringify(groupsCollapsed));
+  }
+
+  function storageAvailable() {
+    try {
+      const key = "__taches_test__";
+      localStorage.setItem(key, "1");
+      localStorage.removeItem(key);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function readStore() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return { tasks: [], error: "" };
+      return { tasks: Core.normalizeTasks(JSON.parse(raw)), error: "" };
+    } catch {
+      return { tasks: null, error: "Impossible de lire les tâches enregistrées." };
+    }
+  }
+
+  function writeStore(nextTasks) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextTasks));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function setStorageProblem(message) {
+    storageError = message;
+    storageBroken = true;
+    storageMessage.textContent = message;
+    storageBanner.hidden = false;
+  }
+
+  function clearStorageProblem() {
+    storageError = "";
+    storageBroken = false;
+    storageBanner.hidden = true;
+  }
+
+  async function commit(mutator) {
+    const run = () => {
+      let base;
+      if (storageBroken) {
+        base = tasks.map((task) => ({ ...task }));
+      } else {
+        const latest = readStore();
+        if (latest.tasks === null) {
+          setStorageProblem(latest.error || "Lecture impossible.");
+          base = tasks.map((task) => ({ ...task }));
+        } else {
+          base = latest.tasks;
+        }
+      }
+
+      const next = mutator(base);
+      if (!Array.isArray(next)) {
+        tasks = base;
+        render();
+        return false;
+      }
+
+      tasks = next;
+      if (!writeStore(next)) {
+        setStorageProblem("Sauvegarde impossible — vos changements risquent d’être perdus.");
+      } else if (storageError) {
+        clearStorageProblem();
+      }
+
+      render();
+      return true;
+    };
+
+    if (navigator.locks && typeof navigator.locks.request === "function") {
+      try {
+        return await navigator.locks.request(LOCK_NAME, run);
+      } catch (error) {
+        console.warn("Échec du verrou de stockage", error);
+        return false;
+      }
+    }
+    return run();
+  }
+
+  function announce(message) {
+    live.textContent = "";
+    window.setTimeout(() => {
+      live.textContent = message;
+    }, 30);
+  }
+
+  function themeName(preference) {
+    if (preference === "dark") return "Sombre";
+    if (preference === "light") return "Clair";
+    return "Auto";
+  }
+
+  function syncThemeButtons() {
+    for (const button of themeOptions.querySelectorAll("[data-theme-choice]")) {
+      const active = button.dataset.themeChoice === themePreference;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+  }
+
+  function selectTheme(preference, options = {}) {
+    if (!Theme || !Theme.CHOICES.includes(preference)) return;
+    themePreference = Theme.set(preference);
+    syncThemeButtons();
+    syncSettingsTheme();
+    if (!options.quiet) announce(`Thème : ${themeName(themePreference)}.`);
+  }
+
+  function syncSettingsTheme() {
+    for (const radio of settingsTheme.querySelectorAll('input[name="settings-theme"]')) {
+      radio.checked = radio.value === themePreference;
+    }
+  }
+
+  const ACCENT_NAMES = {
+    indigo: "Indigo",
+    ocean: "Océan",
+    sapin: "Sapin",
+    prune: "Prune",
+    terracotta: "Terracotta",
+    rose: "Rose",
+  };
+
+  function syncSettingsAccent() {
+    for (const radio of settingsAccent.querySelectorAll('input[name="settings-accent"]')) {
+      radio.checked = radio.value === settings.accent;
+    }
+  }
+
+  function selectAccent(accent) {
+    if (!Core.ACCENTS.includes(accent)) return;
+    saveSettings({ ...settings, accent });
+    syncSettingsAccent();
+    announce(`Couleur d’accent : ${ACCENT_NAMES[accent]}.`);
+  }
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      return Core.normalizeSettings(raw ? JSON.parse(raw) : null);
+    } catch {
+      return Core.normalizeSettings(null);
+    }
+  }
+
+  function saveSettings(next) {
+    settings = Core.normalizeSettings(next);
+    persist(SETTINGS_KEY, JSON.stringify(settings));
+    if (Theme && typeof Theme.applyAccent === "function") {
+      Theme.applyAccent(settings.accent);
+    }
+    return settings;
+  }
+
+  function syncSettingsInfo() {
+    settingsVersion.textContent = APP_VERSION;
+    settingsCount.textContent = String(tasks.length);
+
+    let label = "OK";
+    if (storageBroken) label = "Erreur d’écriture";
+    else if (!storageAvailable()) label = "Indisponible";
+    settingsStorage.textContent = label;
+  }
+
+  function setSettingsStatus(message) {
+    settingsStatus.textContent = "";
+    window.setTimeout(() => {
+      settingsStatus.textContent = message;
+    }, 30);
+  }
+
+  function showResetConfirm() {
+    settingsReset.hidden = true;
+    settingsResetConfirm.hidden = false;
+    requestAnimationFrame(() => settingsResetCancel.focus({ preventScroll: true }));
+  }
+
+  function hideResetConfirm() {
+    settingsResetConfirm.hidden = true;
+    settingsReset.hidden = false;
+  }
+
+  function showSettingsUndo(message) {
+    settingsUndo.hidden = false;
+    settingsUndoText.textContent = message;
+  }
+
+  function hideSettingsUndo() {
+    settingsUndo.hidden = true;
+    resetSnapshot = null;
+  }
+
+  function resetSettings() {
+    resetSnapshot = { theme: themePreference, settings: { ...settings } };
+    hideResetConfirm();
+    settingsReset.focus({ preventScroll: true });
+    saveSettings(Core.SETTINGS_DEFAULTS);
+    selectTheme("auto", { quiet: true });
+    syncSettingsAccent();
+    syncSettingsInfo();
+    setSettingsStatus("Réglages réinitialisés.");
+    announce("Réglages réinitialisés.");
+    showSettingsUndo("Réglages réinitialisés.");
+  }
+
+  function undoResetSettings() {
+    if (!resetSnapshot) return;
+    const snapshot = resetSnapshot;
+    saveSettings(snapshot.settings);
+    selectTheme(snapshot.theme, { quiet: true });
+    syncSettingsAccent();
+    syncSettingsInfo();
+    setSettingsStatus("Réinitialisation annulée.");
+    announce("Réinitialisation annulée.");
+    hideSettingsUndo();
+    settingsReset.focus({ preventScroll: true });
+  }
+
+  function openSettings() {
+    if (settingsDialog.open || confirmDialog.open) return;
+    hideResetConfirm();
+    hideSettingsUndo();
+    syncSettingsTheme();
+    syncSettingsAccent();
+    syncSettingsInfo();
+    settingsDialog.showModal();
+    requestAnimationFrame(() => settingsClose.focus({ preventScroll: true }));
+  }
+
+  function openShortcuts(trigger) {
+    if (shortcutsDialog.open || confirmDialog.open) return;
+    shortcutsReturnFocus = trigger instanceof HTMLElement ? trigger : null;
+    shortcutsDialog.showModal();
+    requestAnimationFrame(() => shortcutsClose.focus({ preventScroll: true }));
+  }
+
+  function sortOptions() {
+    return Array.from(sortMenu.querySelectorAll("[data-sort]"));
+  }
+
+  function syncSortControl() {
+    sortValue.textContent = SORT_LABELS[sort] || SORT_LABELS.manual;
+    for (const option of sortOptions()) {
+      const selected = option.dataset.sort === sort;
+      option.classList.toggle("is-selected", selected);
+      option.setAttribute("aria-selected", String(selected));
+    }
+  }
+
+  function openSortMenu(fromEnd) {
+    if (!sortMenu.hidden) return;
+    closeMenu(false);
+    sortMenu.hidden = false;
+    sortTrigger.setAttribute("aria-expanded", "true");
+    const options = sortOptions();
+    const selected = options.find((option) => option.dataset.sort === sort);
+    const target = fromEnd ? options[options.length - 1] : selected || options[0];
+    if (target) target.focus({ preventScroll: true });
+  }
+
+  function closeSortMenu(focusTrigger) {
+    if (sortMenu.hidden) return;
+    sortMenu.hidden = true;
+    sortTrigger.setAttribute("aria-expanded", "false");
+    if (focusTrigger) sortTrigger.focus({ preventScroll: true });
+  }
+
+  function selectSort(value) {
+    if (!SORTS.includes(value)) return;
+    sort = value;
+    persist(SORT_KEY, sort);
+    closeSortMenu(true);
+    render();
+    announce(`Tri : ${SORT_LABELS[sort]}.`);
+  }
+
+  function truncate(text, max = 60) {
+    const value = String(text);
+    return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  }
+
+  function recordHistory(entry) {
+    const item = {
+      id: Core.makeId(),
+      label: entry.label,
+      inverse: entry.inverse,
+      undone: false,
+    };
+    history.push(item);
+    if (history.length > 25) history.shift();
+    return item;
+  }
+
+  async function undoEntry(entryId) {
+    const entry = history.find((item) => item.id === entryId && !item.undone);
+    if (!entry) return;
+    const ok = await commit((current) => entry.inverse(current));
+    if (!ok) {
+      announce("Annulation impossible : cette action ne peut plus être défaite.");
+      return;
+    }
+    entry.undone = true;
+    if (toast.dataset.entryId === entry.id) hideToast();
+    announce(`Annulé : ${entry.label}.`);
+  }
+
+  function undoLast() {
+    for (let index = history.length - 1; index >= 0; index -= 1) {
+      if (!history[index].undone) {
+        undoEntry(history[index].id);
+        return;
+      }
+    }
+  }
+
+  function startToastTimer(ms) {
+    window.clearTimeout(toastTimer);
+    toastRemaining = ms;
+    toastStartedAt = Date.now();
+    if (ms > 0) toastTimer = window.setTimeout(hideToast, ms);
+  }
+
+  function pauseToast() {
+    if (toast.hidden || toastPaused) return;
+    toastPaused = true;
+    window.clearTimeout(toastTimer);
+    toastRemaining = Math.max(0, toastRemaining - (Date.now() - toastStartedAt));
+  }
+
+  function resumeToast() {
+    if (!toastPaused) return;
+    toastPaused = false;
+    if (toastRemaining <= 0) {
+      hideToast();
+      return;
+    }
+    toastStartedAt = Date.now();
+    toastTimer = window.setTimeout(hideToast, toastRemaining);
+  }
+
+  function hideToast() {
+    toast.classList.remove("is-visible");
+    window.clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => {
+      toast.hidden = true;
+      onToastAction = null;
+      toast.dataset.entryId = "";
+    }, 200);
+    toastPaused = false;
+  }
+
+  function showToast(message, actionLabel, action, entryId, duration = 8000) {
+    if (!toast.hidden && onToastAction && !action) return;
+    window.clearTimeout(toastTimer);
+    window.clearTimeout(hideTimer);
+    toastText.textContent = message;
+    onToastAction = action || null;
+    toastAction.hidden = !actionLabel;
+    toastAction.textContent = actionLabel || "";
+    toast.hidden = false;
+    toastPaused = false;
+    toast.dataset.entryId = entryId || "";
+    requestAnimationFrame(() => toast.classList.add("is-visible"));
+    startToastTimer(duration);
+  }
+
+  function showFormError(message) {
+    formError.textContent = message;
+    formError.hidden = false;
+    input.classList.add("is-invalid");
+    window.setTimeout(() => input.classList.remove("is-invalid"), 400);
+  }
+
+  function clearFormError() {
+    formError.hidden = true;
+    formError.textContent = "";
+  }
+
+  function duplicateOf(text, exceptId) {
+    const key = Core.normalizeForSearch(text);
+    return tasks.some(
+      (task) => task.id !== exceptId && Core.normalizeForSearch(task.text) === key
+    );
+  }
+
+  async function addTask(text) {
+    if (duplicateOf(text)) {
+      showFormError("Cette tâche existe déjà.");
+      input.select();
+      return false;
+    }
+
+    const task = {
+      id: Core.makeId(),
+      text,
+      done: false,
+      createdAt: Date.now(),
+    };
+
+    if (filter === "done") {
+      filter = "all";
+      persist(FILTER_KEY, filter);
+    }
+
+    const ok = await commit((current) => [task, ...current]);
+    if (!ok) return false;
+
+    recordHistory({
+      label: `Ajout de « ${truncate(text, 30)} »`,
+      inverse: (current) => current.filter((item) => item.id !== task.id),
+    });
+    announce(`Tâche ajoutée : ${text}`);
+    return true;
+  }
+
+  async function toggleTask(id) {
+    const before = tasks.find((task) => task.id === id);
+    if (!before) return;
+    const nextDone = !before.done;
+
+    const ok = await commit((current) => {
+      if (!current.some((task) => task.id === id)) return null;
+      return current.map((task) => (task.id === id ? { ...task, done: nextDone } : task));
+    });
+    if (!ok) return;
+
+    recordHistory({
+      label: nextDone
+        ? `Tâche terminée : « ${truncate(before.text, 30)} »`
+        : `Tâche à faire : « ${truncate(before.text, 30)} »`,
+      inverse: (current) =>
+        current.map((task) => (task.id === id ? { ...task, done: before.done } : task)),
+    });
+    announce(nextDone ? `Terminée : ${before.text}` : `À faire : ${before.text}`);
+  }
+
+  async function deleteTask(id) {
+    const index = tasks.findIndex((task) => task.id === id);
+    if (index === -1) return;
+    const removed = { ...tasks[index] };
+
+    const ok = await commit((current) => {
+      if (!current.some((task) => task.id === id)) return null;
+      return current.filter((task) => task.id !== id);
+    });
+    if (!ok) return;
+
+    const entry = recordHistory({
+      label: `Suppression de « ${truncate(removed.text, 30)} »`,
+      inverse: (current) => Core.insertAt(current, removed, index),
+    });
+
+    announce(`Tâche supprimée : ${removed.text}. Ctrl+Z pour annuler.`);
+    showToast(
+      `« ${truncate(removed.text)} » supprimée.`,
+      "Annuler",
+      () => undoEntry(entry.id),
+      entry.id
+    );
+  }
+
+  async function performClearDone() {
+    const removed = [];
+    tasks.forEach((task, index) => {
+      if (task.done) removed.push({ task: { ...task }, index });
+    });
+    if (removed.length === 0) return;
+
+    const ok = await commit((current) => current.filter((task) => !task.done));
+    if (!ok) return;
+
+    const entry = recordHistory({
+      label: `Effacement de ${Core.plural(removed.length, "tâche terminée", "tâches terminées")}`,
+      inverse: (current) => {
+        let next = current.slice();
+        for (const item of removed.slice().sort((a, b) => a.index - b.index)) {
+          next = Core.insertAt(next, item.task, item.index);
+        }
+        return next;
+      },
+    });
+
+    const label = Core.plural(removed.length, "tâche effacée", "tâches effacées");
+    announce(`${label}. Ctrl+Z pour annuler.`);
+    showToast(`${label}.`, "Annuler", () => undoEntry(entry.id), entry.id);
+
+    if (clearDone.hidden) input.focus({ preventScroll: true });
+    else clearDone.focus({ preventScroll: true });
+  }
+
+  function canReorder() {
+    return sort === "manual" && filter === "all" && !query.trim();
+  }
+
+  async function moveTaskTo(dragged, target, after) {
+    if (!canReorder()) return;
+    const beforeIds = tasks.map((task) => task.id);
+    const ok = await commit((current) => Core.moveTask(current, dragged, target, after));
+    if (!ok) return;
+    recordHistory({
+      label: "Déplacement d’une tâche",
+      inverse: (current) => Core.reorderByIds(current, beforeIds),
+    });
+    const element = list.querySelector(`.item[data-id="${cssEscape(dragged)}"]`);
+    const sectionList = element ? element.closest(".list") : null;
+    const siblings = sectionList ? Array.from(sectionList.querySelectorAll(".item")) : [];
+    const position = element ? siblings.indexOf(element) : -1;
+    announce(
+      position >= 0
+        ? `Déplacée en position ${position + 1} sur ${siblings.length}.`
+        : "Tâche déplacée."
+    );
+  }
+
+  async function moveWithinSection(item, direction) {
+    const sectionList = item.closest(".list");
+    if (!sectionList) return;
+    const items = Array.from(sectionList.querySelectorAll(".item"));
+    const index = items.indexOf(item);
+    const neighbor = items[index + direction];
+    if (!neighbor) {
+      announce(
+        direction < 0
+          ? "Déjà en première position de cette section."
+          : "Déjà en dernière position de cette section."
+      );
+      return;
+    }
+    await moveTaskTo(item.dataset.id, neighbor.dataset.id, direction > 0);
+  }
+
+  function refreshFromStorage() {
+    if (storageBroken) return;
+    const latest = readStore();
+    if (latest.tasks) tasks = latest.tasks;
+    else if (latest.error) setStorageProblem(latest.error);
+    pendingStorageRefresh = false;
+  }
+
+  function saveEditSync() {
+    if (!editingId) return true;
+    const id = editingId;
+    const editor = list.querySelector(
+      `.item[data-id="${cssEscape(id)}"] .item__editor`
+    );
+    const raw = editDraft.id === id ? editDraft.value : editor ? editor.value : "";
+    const value = raw.trim();
+
+    if (!value) {
+      editError = { id, message: "Le texte ne peut pas être vide." };
+      return false;
+    }
+
+    let base;
+    if (storageBroken) {
+      base = tasks.map((task) => ({ ...task }));
+    } else {
+      const latest = readStore();
+      if (latest.tasks === null) {
+        setStorageProblem(latest.error || "Lecture impossible.");
+        base = tasks.map((task) => ({ ...task }));
+      } else {
+        base = latest.tasks;
+      }
+    }
+
+    const task = base.find((item) => item.id === id);
+    if (!task) {
+      editingId = null;
+      editDraft = { id: null, value: "" };
+      editError = null;
+      tasks = base;
+      pendingStorageRefresh = false;
+      return true;
+    }
+
+    const key = Core.normalizeForSearch(value);
+    const duplicate = base.some(
+      (item) => item.id !== id && Core.normalizeForSearch(item.text) === key
+    );
+    if (duplicate) {
+      editError = { id, message: "Cette tâche existe déjà." };
+      return false;
+    }
+
+    const previous = task.text;
+    if (value !== previous) {
+      task.text = value;
+      if (!writeStore(base)) {
+        setStorageProblem("Sauvegarde impossible — vos changements risquent d’être perdus.");
+      } else if (storageError) {
+        clearStorageProblem();
+      }
+      recordHistory({
+        label: `Modification de « ${truncate(previous, 30)} »`,
+        inverse: (current) =>
+          current.map((item) => (item.id === id ? { ...item, text: previous } : item)),
+      });
+    }
+
+    tasks = base;
+    editingId = null;
+    editDraft = { id: null, value: "" };
+    editError = null;
+    pendingStorageRefresh = false;
+    return true;
+  }
+
+  function startEdit(task) {
+    if (editingId && !saveEditSync()) {
+      render();
+      requestAnimationFrame(() => {
+        const editor = list.querySelector(
+          `.item[data-id="${cssEscape(editingId)}"] .item__editor`
+        );
+        if (editor) editor.focus({ preventScroll: true });
+      });
+      return;
+    }
+    editingId = task.id;
+    editDraft = { id: task.id, value: task.text };
+    editError = null;
+    openMenuId = null;
+    render();
+    requestAnimationFrame(() => {
+      const editor = list.querySelector(
+        `.item[data-id="${cssEscape(task.id)}"] .item__editor`
+      );
+      if (editor) {
+        editor.focus({ preventScroll: true });
+        editor.select();
+      }
+    });
+  }
+
+  function cancelEdit() {
+    editingId = null;
+    editDraft = { id: null, value: "" };
+    editError = null;
+    if (pendingStorageRefresh) refreshFromStorage();
+    render();
+  }
+
+  function commitEdit() {
+    const ok = saveEditSync();
+    if (pendingStorageRefresh) refreshFromStorage();
+    render();
+    if (!ok && editError) {
+      const editor = list.querySelector(
+        `.item[data-id="${cssEscape(editError.id)}"] .item__editor`
+      );
+      if (editor) editor.focus({ preventScroll: true });
+    }
+  }
+
+  function appendHighlighted(element, text) {
+    const needle = Core.normalizeForSearch(query.trim());
+    element.textContent = "";
+    if (!needle) {
+      element.textContent = text;
+      return;
+    }
+
+    const normalized = [];
+    const map = [];
+    for (let index = 0; index < text.length; index += 1) {
+      const pieces = Core.normalizeForSearch(text[index]);
+      for (const piece of pieces) {
+        normalized.push(piece);
+        map.push(index);
+      }
+    }
+    const haystack = normalized.join("");
+
+    let found = haystack.indexOf(needle);
+    if (found === -1) {
+      element.textContent = text;
+      return;
+    }
+
+    let cursor = 0;
+    while (found !== -1) {
+      const start = map[found];
+      const end = map[found + needle.length - 1] + 1;
+      if (start > cursor) element.append(text.slice(cursor, start));
+      const mark = document.createElement("mark");
+      mark.textContent = text.slice(start, end);
+      element.append(mark);
+      cursor = end;
+      found = haystack.indexOf(needle, found + needle.length);
+    }
+    if (cursor < text.length) element.append(text.slice(cursor));
+  }
+
+  function makeIconButton(className, label, focusRole, innerHTML) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.dataset.focusRole = focusRole;
+    button.setAttribute("aria-label", label);
+    button.innerHTML = innerHTML;
+    return button;
+  }
+
+  function buildItem(task, position, sectionSize) {
+    const isEditing = task.id === editingId;
+    const li = document.createElement("li");
+    li.className = "item" + (task.done ? " is-done" : "") + (isEditing ? " is-editing" : "");
+    li.dataset.id = task.id;
+    li.draggable = canReorder() && !isEditing;
+
+    const handle = document.createElement("span");
+    handle.className = "item__handle" + (canReorder() ? "" : " is-locked");
+    handle.setAttribute("aria-hidden", "true");
+    handle.textContent = "⠿";
+
+    const check = document.createElement("button");
+    check.type = "button";
+    check.className = "item__check";
+    check.dataset.focusRole = "check";
+    check.setAttribute("aria-pressed", String(task.done));
+    check.setAttribute(
+      "aria-label",
+      task.done ? `Marquer à faire : ${task.text}` : `Marquer terminée : ${task.text}`
+    );
+    check.disabled = isEditing;
+    const checkVisual = document.createElement("span");
+    checkVisual.className = "item__check-visual";
+    checkVisual.innerHTML = CHECK_ICON;
+    check.append(checkVisual);
+
+    const body = document.createElement("div");
+    body.className = "item__body";
+
+    if (isEditing) {
+      const row = document.createElement("div");
+      row.className = "item__edit-row";
+
+      const editor = document.createElement("input");
+      editor.className = "item__editor";
+      editor.type = "text";
+      editor.maxLength = 120;
+      editor.value = editDraft.id === task.id ? editDraft.value : task.text;
+      editor.setAttribute("aria-label", "Modifier la tâche");
+      editor.dataset.focusRole = "editor";
+
+      const save = makeIconButton(
+        "icon-button item__edit-save",
+        "Enregistrer la modification",
+        "edit-save",
+        CHECK_ICON
+      );
+      const cancel = makeIconButton(
+        "icon-button item__edit-cancel",
+        "Annuler la modification",
+        "edit-cancel",
+        '<span aria-hidden="true">✕</span>'
+      );
+
+      row.append(editor, save, cancel);
+
+      const error = document.createElement("p");
+      error.className = "item__error";
+      error.setAttribute("role", "alert");
+      if (editError && editError.id === task.id) {
+        error.textContent = editError.message;
+      } else {
+        error.hidden = true;
+      }
+
+      body.append(row, error);
+
+      editor.addEventListener("input", () => {
+        editDraft = { id: task.id, value: editor.value };
+        if (editError && editError.id === task.id) {
+          editError = null;
+          error.hidden = true;
+          error.textContent = "";
+        }
+      });
+
+      editor.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.stopPropagation();
+          commitEdit();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          cancelEdit();
+        }
+      });
+
+      save.addEventListener("click", commitEdit);
+      cancel.addEventListener("click", cancelEdit);
+
+      li.addEventListener("focusout", (event) => {
+        if (editingId !== task.id) return;
+        const next = event.relatedTarget;
+        if (next && li.contains(next)) return;
+        window.setTimeout(() => {
+          if (editingId !== task.id) return;
+          const ok = saveEditSync();
+          if (pendingStorageRefresh) refreshFromStorage();
+          render();
+          if (!ok && editError) {
+            const editor = list.querySelector(
+              `.item[data-id="${cssEscape(editError.id)}"] .item__editor`
+            );
+            if (editor) editor.focus({ preventScroll: true });
+          }
+        }, 0);
+      });
+    } else {
+      const text = document.createElement("span");
+      text.className = "item__text";
+      text.dataset.focusRole = "text";
+      text.tabIndex = -1;
+      text.title = "Double-clic pour modifier";
+      appendHighlighted(text, task.text);
+
+      const when = document.createElement("span");
+      when.className = "item__date";
+      when.textContent = Core.formatDate(task.createdAt);
+
+      body.append(text, when);
+    }
+
+    li.append(handle, check, body);
+
+    if (!isEditing) {
+      const actions = document.createElement("div");
+      actions.className = "item__actions";
+
+      const edit = makeIconButton(
+        "icon-button item__edit",
+        `Modifier : ${task.text}`,
+        "edit",
+        PENCIL_ICON
+      );
+
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "icon-button item__more";
+      more.dataset.focusRole = "more";
+      more.setAttribute("aria-label", `Actions pour : ${task.text}`);
+      more.setAttribute("aria-haspopup", "menu");
+      more.setAttribute("aria-expanded", "false");
+      more.setAttribute("aria-controls", `menu-${task.id}`);
+      more.textContent = "⋯";
+
+      actions.append(edit, more);
+      li.append(actions);
+
+      const menu = document.createElement("div");
+      menu.className = "item__menu";
+      menu.id = `menu-${task.id}`;
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", `Actions pour « ${task.text} »`);
+      menu.hidden = true;
+
+      const disabledReorder = !canReorder();
+      const atStart = Number.isInteger(position) && position <= 0;
+      const atEnd = Number.isInteger(sectionSize) && position >= sectionSize - 1;
+      const upDisabled = disabledReorder || atStart;
+      const downDisabled = disabledReorder || atEnd;
+      const reorderTitle = disabledReorder
+        ? "Disponible en vue Toutes, sans recherche, tri Mon ordre."
+        : "";
+
+      const up = document.createElement("button");
+      up.type = "button";
+      up.setAttribute("role", "menuitem");
+      up.dataset.action = "up";
+      up.dataset.focusRole = "menu-action";
+      up.textContent = "Monter";
+      up.disabled = upDisabled;
+      if (reorderTitle) up.title = reorderTitle;
+
+      const down = document.createElement("button");
+      down.type = "button";
+      down.setAttribute("role", "menuitem");
+      down.dataset.action = "down";
+      down.dataset.focusRole = "menu-action";
+      down.textContent = "Descendre";
+      down.disabled = downDisabled;
+      if (reorderTitle) down.title = reorderTitle;
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.setAttribute("role", "menuitem");
+      remove.dataset.action = "delete";
+      remove.dataset.focusRole = "menu-action";
+      remove.className = "is-danger";
+      remove.textContent = "Supprimer";
+
+      menu.append(up, down, remove);
+      li.append(menu);
+
+      menu.addEventListener("focusout", (event) => {
+        if (openMenuId !== task.id) return;
+        const next = event.relatedTarget;
+        if (next && (menu.contains(next) || next.closest(".item__more"))) return;
+        closeMenu(false);
+      });
+    }
+
+    return li;
+  }
+
+  function buildSection(key, label, items) {
+    const section = document.createElement("section");
+    section.className = "group";
+    section.dataset.group = key;
+
+    const heading = document.createElement("h2");
+    heading.className = "group__heading";
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "group__toggle";
+    toggle.dataset.group = key;
+    toggle.dataset.focusRole = "group-toggle";
+    toggle.id = `group-${key}-toggle`;
+    const collapsed = Boolean(groupsCollapsed[key]);
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.setAttribute("aria-controls", `group-${key}-list`);
+
+    const icon = document.createElement("span");
+    icon.className = "group__icon";
+    icon.innerHTML = CHEVRON_ICON;
+
+    const text = document.createElement("span");
+    text.className = "group__label";
+    text.textContent = label;
+
+    const count = document.createElement("span");
+    count.className = "group__count";
+    count.textContent = String(items.length);
+
+    toggle.append(icon, text, count);
+    heading.append(toggle);
+    section.append(heading);
+
+    const ul = document.createElement("ul");
+    ul.className = "list";
+    ul.id = `group-${key}-list`;
+    ul.setAttribute("aria-labelledby", toggle.id);
+    ul.hidden = collapsed;
+    ul.append(...items.map((task, index) => buildItem(task, index, items.length)));
+    section.append(ul);
+
+    return section;
+  }
+
+  function buildListContent(shown) {
+    if (query.trim() || filter !== "all") {
+      const section = document.createElement("section");
+      section.className = "group group--flat";
+      const ul = document.createElement("ul");
+      ul.className = "list";
+      ul.append(...shown.map((task, index) => buildItem(task, index, shown.length)));
+      section.append(ul);
+      return [section];
+    }
+
+    const active = shown.filter((task) => !task.done);
+    const done = shown.filter((task) => task.done);
+    const sections = [];
+    if (active.length > 0) sections.push(buildSection("active", "À faire", active));
+    if (done.length > 0) sections.push(buildSection("done", "Terminées", done));
+    return sections;
+  }
+
+  function captureFocus() {
+    const active = document.activeElement;
+    if (!active || !(active instanceof HTMLElement) || !list.contains(active)) return null;
+    const item = active.closest(".item");
+    const group = active.closest(".group__toggle");
+    return {
+      id: item ? item.dataset.id : null,
+      group: group ? group.dataset.group : null,
+      role: active.dataset.focusRole || null,
+      oldIds: Array.from(list.querySelectorAll(".item")).map((element) => element.dataset.id),
+    };
+  }
+
+  function findByRole(id, role) {
+    if (!id) return null;
+    const item = list.querySelector(`.item[data-id="${cssEscape(id)}"]`);
+    if (!item) return null;
+    if (role) {
+      const control = item.querySelector(`[data-focus-role="${cssEscape(role)}"]`);
+      if (control) return control;
+    }
+    return item.querySelector('[data-focus-role="check"]') || item;
+  }
+
+  function restoreFocus(snapshot) {
+    if (!snapshot) return;
+
+    if (snapshot.role === "group-toggle" && snapshot.group) {
+      const toggle = list.querySelector(
+        `.group__toggle[data-group="${cssEscape(snapshot.group)}"]`
+      );
+      if (toggle) {
+        toggle.focus({ preventScroll: true });
+        return;
+      }
+    }
+
+    let role = snapshot.role;
+    if (role === "edit") role = "editor";
+    if (role === "text" && editingId) role = "editor";
+    if (role === "editor" || role === "edit-save" || role === "edit-cancel") {
+      role = editingId ? "editor" : "text";
+    }
+    if (role === "menu-action") role = "more";
+
+    let target = findByRole(snapshot.id, role);
+
+    if (!target) {
+      const index = snapshot.oldIds.indexOf(snapshot.id);
+      if (index !== -1) {
+        for (let next = index + 1; next < snapshot.oldIds.length; next += 1) {
+          target = findByRole(snapshot.oldIds[next], "check");
+          if (target) break;
+        }
+        if (!target) {
+          for (let previous = index - 1; previous >= 0; previous -= 1) {
+            target = findByRole(snapshot.oldIds[previous], "check");
+            if (target) break;
+          }
+        }
+      }
+    }
+
+    if (!target && snapshot.id) target = findByRole(snapshot.id, "text");
+
+    if (target) target.focus({ preventScroll: true });
+    else if (snapshot.oldIds.length > 0) input.focus({ preventScroll: true });
+  }
+
+  function render() {
+    const snapshot = captureFocus();
+    openMenuId = null;
+
+    list.classList.remove("list--refresh");
+    void list.offsetWidth;
+    list.classList.add("list--refresh");
+
+    const shown = Core.visibleTasks(tasks, { sort, filter, query });
+    const totals = Core.counts(tasks, query);
+    const hasQuery = Boolean(query.trim());
+
+    for (const button of filters.querySelectorAll(".filters__button")) {
+      const key = button.dataset.filter;
+      const active = key === filter;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+      const count = button.querySelector(".filters__count");
+      if (count) count.textContent = String(totals[key] || 0);
+    }
+
+    syncSortControl();
+    const reorderBlocked = sort === "manual" && (filter !== "all" || hasQuery);
+    sortNote.hidden = sort === "manual" && !reorderBlocked;
+    if (sort !== "manual") {
+      sortNoteText.textContent = "Le réordonnancement est disponible dans le tri « Mon ordre ».";
+      sortReset.hidden = false;
+    } else if (reorderBlocked) {
+      sortNoteText.textContent =
+        "Le réordonnancement est disponible dans la vue « Toutes », sans recherche.";
+      sortReset.hidden = true;
+    }
+
+    if (search.value !== query) search.value = query;
+    searchClear.hidden = !hasQuery;
+
+    const status = hasQuery
+      ? `${Core.plural(shown.length, "résultat", "résultats")} pour « ${query.trim()} »`
+      : "";
+    if (searchStatus.textContent !== status) searchStatus.textContent = status;
+
+    list.replaceChildren(...buildListContent(shown));
+
+    if (shown.length > 0) {
+      empty.hidden = true;
+    } else {
+      empty.hidden = false;
+      if (tasks.length === 0) {
+        emptyText.textContent = "Aucune tâche pour le moment.";
+        emptySub.textContent = "Ajoutez-en une ci-dessus.";
+      } else if (hasQuery) {
+        emptyText.textContent = `Aucun résultat pour « ${query.trim()} ».`;
+        emptySub.textContent = "Essayez un autre terme ou effacez la recherche.";
+      } else if (filter === "active") {
+        emptyText.textContent = "Tout est fait.";
+        emptySub.textContent = "Bravo, aucune tâche en attente.";
+      } else if (filter === "done") {
+        emptyText.textContent = "Aucune tâche terminée.";
+        emptySub.textContent = "Cochez une tâche pour la voir ici.";
+      } else {
+        emptyText.textContent = "Aucune tâche à afficher.";
+        emptySub.textContent = "Modifiez le filtre ou la recherche.";
+      }
+    }
+
+    const total = tasks.length;
+    const done = tasks.filter((task) => task.done).length;
+    const left = total - done;
+
+    counter.textContent =
+      total === 0
+        ? "0 tâche"
+        : `${Core.plural(total, "tâche", "tâches")} · ${left} à faire`;
+
+    clearDone.hidden = done === 0;
+
+    progress.hidden = total === 0;
+    const percent =
+      total === 0 ? 0 : done === total ? 100 : Math.floor((done / total) * 100);
+    progressBar.value = percent;
+    progressBar.textContent = `${percent} %`;
+    progressLabel.textContent = `${percent} %`;
+
+    document.title =
+      total === 0
+        ? "Mes tâches"
+        : left === 0
+          ? "Tout est fait · Mes tâches"
+          : `${left} à faire · Mes tâches`;
+
+    try {
+      if (typeof navigator.setAppBadge === "function") {
+        const result =
+          left > 0
+            ? navigator.setAppBadge(left)
+            : typeof navigator.clearAppBadge === "function"
+              ? navigator.clearAppBadge()
+              : null;
+        if (result && typeof result.catch === "function") result.catch(() => {});
+      }
+    } catch {
+      // API optionnelle.
+    }
+
+    restoreFocus(snapshot);
+  }
+
+  function updateHeaderDate() {
+    const now = new Date();
+    const raw = now.toLocaleDateString("fr-FR", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+    });
+    dateEl.textContent = raw.charAt(0).toUpperCase() + raw.slice(1);
+
+    window.clearTimeout(dateTimer);
+    const nextMidnight = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+      0,
+      0,
+      5
+    );
+    dateTimer = window.setTimeout(() => {
+      updateHeaderDate();
+      render();
+    }, Math.max(1000, nextMidnight.getTime() - now.getTime()));
+  }
+
+  function exportTasks() {
+    const payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      tasks,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const date = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `taches-${date}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    announce("Export des tâches téléchargé.");
+  }
+
+  function closeMenu(focusButton) {
+    if (!openMenuId) return;
+    const item = list.querySelector(`.item[data-id="${cssEscape(openMenuId)}"]`);
+    if (item) {
+      const menu = item.querySelector(".item__menu");
+      const more = item.querySelector(".item__more");
+      if (menu) menu.hidden = true;
+      if (more) {
+        more.setAttribute("aria-expanded", "false");
+        if (focusButton) more.focus({ preventScroll: true });
+      }
+    }
+    openMenuId = null;
+  }
+
+  function openMenu(id) {
+    closeMenu(false);
+    const item = list.querySelector(`.item[data-id="${cssEscape(id)}"]`);
+    if (!item) return;
+    const menu = item.querySelector(".item__menu");
+    const more = item.querySelector(".item__more");
+    if (!menu || !more) return;
+    openMenuId = id;
+    menu.hidden = false;
+    more.setAttribute("aria-expanded", "true");
+    const first = menu.querySelector('[role="menuitem"]:not([disabled])');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function toggleMenu(id) {
+    if (openMenuId === id) closeMenu(true);
+    else openMenu(id);
+  }
+
+  function toggleGroup(key, button) {
+    groupsCollapsed[key] = !groupsCollapsed[key];
+    persistGroups();
+    const section = button.closest(".group");
+    const ul = section ? section.querySelector(".list") : null;
+    if (ul) ul.hidden = groupsCollapsed[key];
+    button.setAttribute("aria-expanded", String(!groupsCollapsed[key]));
+  }
+
+  // --- Écouteurs -------------------------------------------------------
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text) {
+      input.focus();
+      return;
+    }
+    clearFormError();
+    if (await addTask(text)) {
+      input.value = "";
+      input.focus();
+      formButton.classList.add("is-success");
+      window.setTimeout(() => formButton.classList.remove("is-success"), 600);
+    }
+  });
+
+  input.addEventListener("input", clearFormError);
+
+  filters.addEventListener("click", (event) => {
+    const button = event.target.closest(".filters__button");
+    if (!button) return;
+    filter = button.dataset.filter;
+    persist(FILTER_KEY, filter);
+    render();
+    announce(`Filtre : ${button.textContent.replace(/\d+/g, "").trim()}`);
+  });
+
+  sortTrigger.addEventListener("click", () => {
+    if (sortMenu.hidden) openSortMenu(false);
+    else closeSortMenu(false);
+  });
+
+  sortTrigger.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      openSortMenu(event.key === "ArrowUp");
+    }
+  });
+
+  sortMenu.addEventListener("click", (event) => {
+    const option = event.target.closest("[data-sort]");
+    if (option) selectSort(option.dataset.sort);
+  });
+
+  sortMenu.addEventListener("keydown", (event) => {
+    const options = sortOptions();
+    const index = options.indexOf(document.activeElement);
+
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const next = (index + step + options.length) % options.length;
+      options[next].focus({ preventScroll: true });
+      return;
+    }
+
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const target = event.key === "Home" ? options[0] : options[options.length - 1];
+      if (target) target.focus({ preventScroll: true });
+      return;
+    }
+
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      if (index >= 0) selectSort(options[index].dataset.sort);
+      return;
+    }
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSortMenu(true);
+      return;
+    }
+
+    if (event.key === "Tab") closeSortMenu(false);
+  });
+
+  sortReset.addEventListener("click", () => {
+    sort = "manual";
+    persist(SORT_KEY, sort);
+    render();
+    announce("Tri manuel rétabli.");
+  });
+
+  search.addEventListener("input", () => {
+    query = search.value;
+    render();
+  });
+
+  searchClear.addEventListener("click", () => {
+    query = "";
+    search.value = "";
+    render();
+    search.focus();
+  });
+
+  themeOptions.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-theme-choice]");
+    if (button) selectTheme(button.dataset.themeChoice);
+  });
+
+  settingsTheme.addEventListener("change", (event) => {
+    const radio = event.target.closest('input[name="settings-theme"]');
+    if (radio) selectTheme(radio.value);
+  });
+
+  settingsAccent.addEventListener("change", (event) => {
+    const radio = event.target.closest('input[name="settings-accent"]');
+    if (radio) selectAccent(radio.value);
+  });
+
+  settingsOpen.addEventListener("click", openSettings);
+
+  settingsDialog.addEventListener("click", (event) => {
+    if (event.target === settingsDialog) settingsDialog.close("cancel");
+  });
+
+  settingsDialog.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !settingsResetConfirm.hidden) {
+      event.preventDefault();
+      hideResetConfirm();
+      settingsReset.focus({ preventScroll: true });
+    }
+  });
+
+  settingsDialog.addEventListener("close", () => {
+    hideResetConfirm();
+    hideSettingsUndo();
+    settingsOpen.focus({ preventScroll: true });
+  });
+
+  settingsExport.addEventListener("click", () => {
+    exportTasks();
+    setSettingsStatus("Export des tâches téléchargé.");
+  });
+  settingsShortcuts.addEventListener("click", () => openShortcuts(settingsShortcuts));
+  settingsReset.addEventListener("click", showResetConfirm);
+  settingsResetCancel.addEventListener("click", () => {
+    hideResetConfirm();
+    settingsReset.focus({ preventScroll: true });
+  });
+  settingsResetYes.addEventListener("click", resetSettings);
+  settingsUndoButton.addEventListener("click", undoResetSettings);
+
+  shortcutsOpen.addEventListener("click", () => openShortcuts(shortcutsOpen));
+
+  shortcutsDialog.addEventListener("click", (event) => {
+    if (event.target === shortcutsDialog) shortcutsDialog.close("cancel");
+  });
+
+  shortcutsDialog.addEventListener("close", () => {
+    const target =
+      shortcutsReturnFocus && shortcutsReturnFocus.isConnected
+        ? shortcutsReturnFocus
+        : shortcutsOpen;
+    shortcutsReturnFocus = null;
+    target.focus({ preventScroll: true });
+  });
+
+  clearDone.addEventListener("click", () => {
+    const count = tasks.filter((task) => task.done).length;
+    if (count === 0) return;
+    confirmTitle.textContent = `Effacer ${Core.plural(
+      count,
+      "tâche terminée",
+      "tâches terminées"
+    )} ?`;
+    confirmDialog.returnValue = "";
+    confirmDialog.showModal();
+    requestAnimationFrame(() => confirmNo.focus());
+  });
+
+  confirmDialog.addEventListener("click", (event) => {
+    if (event.target === confirmDialog) confirmDialog.close("cancel");
+  });
+
+  confirmDialog.addEventListener("close", () => {
+    if (confirmDialog.returnValue === "confirm") {
+      performClearDone();
+    } else {
+      clearDone.focus({ preventScroll: true });
+    }
+  });
+
+  storageRetry.addEventListener("click", () => {
+    if (writeStore(tasks)) {
+      clearStorageProblem();
+      announce("Sauvegarde rétablie.");
+    } else {
+      setStorageProblem("Sauvegarde toujours impossible — exportez vos tâches.");
+    }
+  });
+
+  storageExport.addEventListener("click", exportTasks);
+
+  toast.addEventListener("mouseenter", pauseToast);
+  toast.addEventListener("mouseleave", resumeToast);
+  toast.addEventListener("focusin", pauseToast);
+  toast.addEventListener("focusout", (event) => {
+    if (!toast.contains(event.relatedTarget)) resumeToast();
+  });
+
+  toastAction.addEventListener("click", () => {
+    const action = onToastAction;
+    onToastAction = null;
+    hideToast();
+    if (action) action();
+  });
+
+  toastClose.addEventListener("click", () => {
+    onToastAction = null;
+    hideToast();
+  });
+
+  list.addEventListener("click", (event) => {
+    const groupToggle = event.target.closest(".group__toggle");
+    if (groupToggle) {
+      toggleGroup(groupToggle.dataset.group, groupToggle);
+      return;
+    }
+
+    const item = event.target.closest(".item");
+    if (!item) return;
+    const id = item.dataset.id;
+
+    if (event.target.closest(".item__check")) {
+      toggleTask(id);
+      return;
+    }
+    if (event.target.closest(".item__edit")) {
+      const task = tasks.find((entry) => entry.id === id);
+      if (task) startEdit(task);
+      return;
+    }
+    if (event.target.closest(".item__more")) {
+      toggleMenu(id);
+      return;
+    }
+
+    const action = event.target.closest("[data-action]");
+    if (action && item.querySelector(".item__menu")?.contains(action)) {
+      event.preventDefault();
+      closeMenu(false);
+      if (action.dataset.action === "up") moveWithinSection(item, -1);
+      else if (action.dataset.action === "down") moveWithinSection(item, 1);
+      else if (action.dataset.action === "delete") deleteTask(id);
+    }
+  });
+
+  list.addEventListener("dblclick", (event) => {
+    const text = event.target.closest(".item__text");
+    if (!text) return;
+    const item = text.closest(".item");
+    const task = item ? tasks.find((entry) => entry.id === item.dataset.id) : null;
+    if (task) startEdit(task);
+  });
+
+  list.addEventListener("keydown", (event) => {
+    if (openMenuId) {
+      const menu = event.target.closest(".item__menu");
+      if (menu) {
+        const items = Array.from(
+          menu.querySelectorAll('[role="menuitem"]:not([disabled])')
+        );
+        const current = items.indexOf(document.activeElement);
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          const direction = event.key === "ArrowDown" ? 1 : -1;
+          const next = (current + direction + items.length) % items.length;
+          if (items[next]) items[next].focus();
+          return;
+        }
+        if (event.key === "Home" || event.key === "End") {
+          event.preventDefault();
+          const target = event.key === "Home" ? items[0] : items[items.length - 1];
+          if (target) target.focus();
+          return;
+        }
+      }
+    }
+
+    if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      const item = event.target.closest(".item");
+      if (item && !event.target.closest(".item__editor")) {
+        event.preventDefault();
+        moveWithinSection(item, event.key === "ArrowUp" ? -1 : 1);
+      }
+      return;
+    }
+
+    if (event.target.matches(".item__text") && (event.key === "Enter" || event.key === "F2")) {
+      event.preventDefault();
+      const item = event.target.closest(".item");
+      const task = item ? tasks.find((entry) => entry.id === item.dataset.id) : null;
+      if (task) startEdit(task);
+    }
+  });
+
+  list.addEventListener("dragstart", (event) => {
+    const item = event.target.closest(".item");
+    if (!item) return;
+    if (!canReorder()) {
+      event.preventDefault();
+      announce("Passez à la vue Toutes, sans recherche, tri Mon ordre pour réordonner.");
+      return;
+    }
+    closeMenu(false);
+    draggedId = item.dataset.id;
+    item.classList.add("is-dragging");
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", draggedId);
+  });
+
+  list.addEventListener("dragover", (event) => {
+    if (!draggedId) return;
+    const item = event.target.closest(".item");
+    if (!item) return;
+    event.preventDefault();
+    const box = item.getBoundingClientRect();
+    overAfter = event.clientY - box.top > box.height / 2;
+    if (overId !== item.dataset.id) {
+      if (overId) {
+        const previous = list.querySelector(
+          `.item[data-id="${cssEscape(overId)}"]`
+        );
+        if (previous) previous.classList.remove("is-over-before", "is-over-after");
+      }
+      overId = item.dataset.id;
+    }
+    item.classList.toggle("is-over-before", !overAfter);
+    item.classList.toggle("is-over-after", overAfter);
+  });
+
+  list.addEventListener("drop", (event) => {
+    if (!draggedId) return;
+    event.preventDefault();
+    const item = event.target.closest(".item");
+    if (item && item.dataset.id !== draggedId) {
+      moveTaskTo(draggedId, item.dataset.id, overAfter);
+    }
+    draggedId = null;
+    overId = null;
+    for (const element of list.querySelectorAll(".item")) {
+      element.classList.remove("is-over-before", "is-over-after", "is-dragging");
+    }
+  });
+
+  list.addEventListener("dragend", () => {
+    draggedId = null;
+    overId = null;
+    for (const element of list.querySelectorAll(".item")) {
+      element.classList.remove("is-over-before", "is-over-after", "is-dragging");
+    }
+  });
+
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (openMenuId && !event.target.closest(".item__menu") && !event.target.closest(".item__more")) {
+        closeMenu(false);
+      }
+
+      if (editingId) {
+        const item = list.querySelector(
+          `.item[data-id="${cssEscape(editingId)}"]`
+        );
+        if (!(item && item.contains(event.target))) {
+          saveEditSync();
+        }
+      }
+    },
+    true
+  );
+
+  document.addEventListener("click", (event) => {
+    if (!sortMenu.hidden && !event.target.closest(".sort")) closeSortMenu(false);
+    if (!editingId && list.querySelector(".item__editor")) render();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (confirmDialog.open || shortcutsDialog.open || settingsDialog.open) return;
+
+    const target = event.target;
+    const inField =
+      target instanceof HTMLElement &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable);
+
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      search.focus();
+      search.select();
+      return;
+    }
+
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !inField) {
+      event.preventDefault();
+      undoLast();
+      return;
+    }
+
+    if (
+      event.key === "?" &&
+      !inField &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      openShortcuts();
+      return;
+    }
+
+    if (event.key === "/" && !inField) {
+      event.preventDefault();
+      input.focus();
+      input.select();
+      return;
+    }
+
+    if (event.key === "Escape") {
+      if (!sortMenu.hidden) {
+        closeSortMenu(true);
+        return;
+      }
+      if (openMenuId) {
+        closeMenu(true);
+        return;
+      }
+      if (target === search && query) {
+        query = "";
+        search.value = "";
+        render();
+        return;
+      }
+      if (target === input && input.value) {
+        input.value = "";
+        clearFormError();
+        return;
+      }
+      hideToast();
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    updateHeaderDate();
+    if (!editingId) render();
+  });
+
+  window.addEventListener("storage", (event) => {
+    if (Theme && (event.key === Theme.KEY || event.key === null)) {
+      themePreference = Theme.read();
+      Theme.apply(themePreference);
+      syncThemeButtons();
+      syncSettingsTheme();
+      if (event.key === Theme.KEY) return;
+    }
+    if (event.key === SETTINGS_KEY || event.key === null) {
+      settings = loadSettings();
+      syncSettingsTheme();
+      syncSettingsAccent();
+      if (Theme && typeof Theme.applyAccent === "function") {
+        Theme.applyAccent(settings.accent);
+      }
+      syncSettingsInfo();
+      if (event.key === SETTINGS_KEY) return;
+    }
+    if (event.key !== STORAGE_KEY && event.key !== null) return;
+    if (editingId) {
+      pendingStorageRefresh = true;
+      return;
+    }
+    try {
+      tasks = event.newValue ? Core.normalizeTasks(JSON.parse(event.newValue)) : [];
+      render();
+    } catch {
+      setStorageProblem("Les données d’un autre onglet sont illisibles.");
+    }
+  });
+
+  // --- Démarrage -------------------------------------------------------
+
+  const initial = readStore();
+  tasks = initial.tasks || [];
+  if (initial.error) setStorageProblem(initial.error);
+  if (!storageAvailable() && !storageError) {
+    setStorageProblem("Le stockage local est indisponible — vos changements risquent d’être perdus.");
+  }
+
+  updateHeaderDate();
+  syncThemeButtons();
+  syncSettingsTheme();
+  syncSettingsAccent();
+  syncSettingsInfo();
+  render();
+
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("sw.js").catch(() => {
+        // L'application reste utilisable sans service worker.
+      });
+    });
+  }
+})();

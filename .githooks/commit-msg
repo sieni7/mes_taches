@@ -1,0 +1,21 @@
+#!/bin/sh
+# Conventional Commits: <type>(<scope>)!: <description>
+# Types: feat fix docs style refactor perf test build ci chore revert
+
+msg_file="$1"
+first_line=$(head -n1 "$msg_file")
+
+# Laisse passer les commits de merge/fixup/squash générés par Git
+case "$first_line" in
+  Merge*|Revert*|fixup!*|squash!*) exit 0 ;;
+esac
+
+pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?!?: [a-z].*[^.]$'
+
+if ! printf '%s' "$first_line" | grep -Eq "$pattern"; then
+  echo "ERREUR: message non conforme aux Conventional Commits." >&2
+  echo "Format : <type>(<scope>): <description>" >&2
+  echo "Types  : feat fix docs style refactor perf test build ci chore revert" >&2
+  echo "Exemple: feat(settings): add accent color presets" >&2
+  exit 1
+fi
