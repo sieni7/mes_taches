@@ -54,6 +54,9 @@
   const settingsAccent = document.getElementById("settings-accent");
   const settingsDensity = document.getElementById("settings-density");
   const settingsFontScale = document.getElementById("settings-font-scale");
+  const settingsShowProgress = document.getElementById("settings-show-progress");
+  const settingsAfterAdd = document.getElementById("settings-after-add");
+  const settingsConfirmDelete = document.getElementById("settings-confirm-delete");
   const settingsExport = document.getElementById("settings-export");
   const settingsShortcuts = document.getElementById("settings-shortcuts");
   const settingsVersion = document.getElementById("settings-version");
@@ -78,7 +81,9 @@
   const storageExport = document.getElementById("storage-export");
   const confirmDialog = document.getElementById("confirm-dialog");
   const confirmTitle = document.getElementById("confirm-title");
+  const confirmNote = document.getElementById("confirm-note");
   const confirmNo = document.getElementById("confirm-no");
+  const confirmYes = document.getElementById("confirm-yes");
   const toast = document.getElementById("toast");
   const toastText = document.getElementById("toast-text");
   const toastAction = document.getElementById("toast-action");
@@ -128,6 +133,7 @@
   let settings = loadSettings();
   let shortcutsReturnFocus = null;
   let resetSnapshot = null;
+  let pendingConfirm = null;
 
   const cssEscape = (value) =>
     window.CSS && typeof CSS.escape === "function"
@@ -324,6 +330,11 @@
     for (const radio of settingsFontScale.querySelectorAll('input[name="settings-font-scale"]')) {
       radio.checked = radio.value === String(settings.fontScale);
     }
+    for (const radio of settingsAfterAdd.querySelectorAll('input[name="settings-after-add"]')) {
+      radio.checked = radio.value === settings.afterAdd;
+    }
+    settingsShowProgress.checked = settings.showProgress;
+    settingsConfirmDelete.checked = settings.confirmDelete;
   }
 
   function loadSettings() {
@@ -344,6 +355,7 @@
     if (Theme && typeof Theme.applyAppearance === "function") {
       Theme.applyAppearance(settings);
     }
+    render();
     return settings;
   }
 
@@ -595,7 +607,7 @@
       createdAt: Date.now(),
     };
 
-    if (filter === "done") {
+    if (settings.afterAdd === "show-all" && filter === "done") {
       filter = "all";
       persist(FILTER_KEY, filter);
     }
@@ -607,7 +619,13 @@
       label: `Ajout de « ${truncate(text, 30)} »`,
       inverse: (current) => current.filter((item) => item.id !== task.id),
     });
-    announce(`Tâche ajoutée : ${text}`);
+
+    if (settings.afterAdd === "stay" && filter === "done") {
+      showToast("Ajoutée, mais masquée par le filtre Terminées.", null, null, null, 6000);
+      announce(`Tâche ajoutée, mais masquée par le filtre Terminées : ${text}`);
+    } else {
+      announce(`Tâche ajoutée : ${text}`);
+    }
     return true;
   }
 
@@ -632,7 +650,36 @@
     announce(nextDone ? `Terminée : ${before.text}` : `À faire : ${before.text}`);
   }
 
-  async function deleteTask(id) {
+  function askConfirm({ title, note, confirmLabel, onConfirm, returnFocus }) {
+    pendingConfirm = { onConfirm, returnFocus };
+    confirmTitle.textContent = title;
+    confirmNote.textContent = note;
+    confirmYes.textContent = confirmLabel;
+    confirmDialog.returnValue = "";
+    confirmDialog.showModal();
+    requestAnimationFrame(() => confirmNo.focus({ preventScroll: true }));
+  }
+
+  function deleteTask(id) {
+    const task = tasks.find((entry) => entry.id === id);
+    if (!task) return;
+
+    if (!settings.confirmDelete) {
+      performDelete(id);
+      return;
+    }
+
+    const menuButton = list.querySelector(`.item[data-id="${cssEscape(id)}"] .item__more`);
+    askConfirm({
+      title: `Supprimer « ${truncate(task.text)} » ?`,
+      note: "Cette action peut être annulée juste après.",
+      confirmLabel: "Supprimer",
+      onConfirm: () => performDelete(id),
+      returnFocus: menuButton,
+    });
+  }
+
+  async function performDelete(id) {
     const index = tasks.findIndex((task) => task.id === id);
     if (index === -1) return;
     const removed = { ...tasks[index] };
@@ -1315,7 +1362,7 @@
 
     clearDone.hidden = done === 0;
 
-    progress.hidden = total === 0;
+    progress.hidden = total === 0 || !settings.showProgress;
     const percent =
       total === 0 ? 0 : done === total ? 100 : Math.floor((done / total) * 100);
     progressBar.value = percent;
@@ -1563,6 +1610,35 @@
     announce(`Taille du texte : ${settings.fontScale} %.`);
   });
 
+  settingsShowProgress.addEventListener("change", () => {
+    saveSettings({ ...settings, showProgress: settingsShowProgress.checked });
+    announce(
+      settings.showProgress
+        ? "Barre de progression affichée."
+        : "Barre de progression masquée."
+    );
+  });
+
+  settingsAfterAdd.addEventListener("change", (event) => {
+    const radio = event.target.closest('input[name="settings-after-add"]');
+    if (!radio) return;
+    saveSettings({ ...settings, afterAdd: radio.value });
+    announce(
+      settings.afterAdd === "stay"
+        ? "Après l’ajout : rester sur le filtre courant."
+        : "Après l’ajout : tout afficher."
+    );
+  });
+
+  settingsConfirmDelete.addEventListener("change", () => {
+    saveSettings({ ...settings, confirmDelete: settingsConfirmDelete.checked });
+    announce(
+      settings.confirmDelete
+        ? "Confirmation avant suppression activée."
+        : "Confirmation avant suppression désactivée."
+    );
+  });
+
   settingsOpen.addEventListener("click", openSettings);
 
   settingsDialog.addEventListener("click", (event) => {
@@ -1614,14 +1690,13 @@
   clearDone.addEventListener("click", () => {
     const count = tasks.filter((task) => task.done).length;
     if (count === 0) return;
-    confirmTitle.textContent = `Effacer ${Core.plural(
-      count,
-      "tâche terminée",
-      "tâches terminées"
-    )} ?`;
-    confirmDialog.returnValue = "";
-    confirmDialog.showModal();
-    requestAnimationFrame(() => confirmNo.focus());
+    askConfirm({
+      title: `Effacer ${Core.plural(count, "tâche terminée", "tâches terminées")} ?`,
+      note: "Cette action peut être annulée juste après.",
+      confirmLabel: "Effacer",
+      onConfirm: performClearDone,
+      returnFocus: clearDone,
+    });
   });
 
   confirmDialog.addEventListener("click", (event) => {
@@ -1629,11 +1704,16 @@
   });
 
   confirmDialog.addEventListener("close", () => {
-    if (confirmDialog.returnValue === "confirm") {
-      performClearDone();
-    } else {
-      clearDone.focus({ preventScroll: true });
+    const pending = pendingConfirm;
+    pendingConfirm = null;
+    if (confirmDialog.returnValue === "confirm" && pending) {
+      pending.onConfirm();
+      return;
     }
+    const target = pending && pending.returnFocus;
+    if (target && target.isConnected) target.focus({ preventScroll: true });
+    else if (!clearDone.hidden) clearDone.focus({ preventScroll: true });
+    else input.focus({ preventScroll: true });
   });
 
   storageRetry.addEventListener("click", () => {

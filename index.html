@@ -411,9 +411,40 @@
         </fieldset>
       </section>
 
+      <section class="settings" aria-labelledby="settings-behavior">
+        <h3 class="settings__heading" id="settings-behavior">
+          <span class="settings__step" aria-hidden="true">2</span>
+          <span>Comportement</span>
+        </h3>
+
+        <label class="settings__check">
+          <input type="checkbox" id="settings-show-progress" checked />
+          <span>Afficher la barre de progression</span>
+        </label>
+
+        <fieldset class="settings__group">
+          <legend class="settings__legend">Après l’ajout d’une tâche</legend>
+          <div class="segmented" id="settings-after-add">
+            <label class="segmented__option">
+              <input type="radio" name="settings-after-add" value="show-all" checked />
+              <span>Tout afficher</span>
+            </label>
+            <label class="segmented__option">
+              <input type="radio" name="settings-after-add" value="stay" />
+              <span>Rester sur le filtre</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <label class="settings__check">
+          <input type="checkbox" id="settings-confirm-delete" />
+          <span>Demander confirmation avant de supprimer une tâche</span>
+        </label>
+      </section>
+
       <section class="settings" aria-labelledby="settings-data">
         <h3 class="settings__heading" id="settings-data">
-          <span class="settings__step" aria-hidden="true">2</span>
+          <span class="settings__step" aria-hidden="true">3</span>
           <span>Données</span>
         </h3>
         <button
@@ -441,7 +472,7 @@
 
       <section class="settings" aria-labelledby="settings-about">
         <h3 class="settings__heading" id="settings-about">
-          <span class="settings__step" aria-hidden="true">3</span>
+          <span class="settings__step" aria-hidden="true">4</span>
           <span>À propos</span>
         </h3>
         <dl class="settings__meta">

@@ -264,14 +264,40 @@ test("les styles de densité et d’échelle préservent les cibles tactiles", (
   assert.ok(height >= 44, `case hauteur ${height}px`);
 });
 
+test("les préférences de comportement sont branchées", () => {
+  assert.match(html, /id="settings-show-progress" checked/);
+  for (const value of Core.AFTER_ADD) {
+    assert.ok(
+      html.includes(`name="settings-after-add" value="${value}"`),
+      `après ajout ${value}`
+    );
+  }
+  assert.match(html, /id="settings-confirm-delete"/);
+
+  assert.match(app, /settingsShowProgress\.addEventListener\("change"/);
+  assert.match(app, /settingsAfterAdd\.addEventListener\("change"/);
+  assert.match(app, /settingsConfirmDelete\.addEventListener\("change"/);
+  assert.match(app, /progress\.hidden = total === 0 \|\| !settings\.showProgress/);
+  assert.match(app, /settings\.afterAdd === "show-all"/);
+  assert.match(app, /settings\.afterAdd === "stay"/);
+  assert.match(app, /settings\.confirmDelete/);
+  assert.match(app, /function askConfirm\(/);
+  assert.match(app, /function performDelete\(/);
+  assert.match(app, /onConfirm: performClearDone/);
+  assert.match(app, /onConfirm: \(\) => performDelete\(id\)/);
+
+  assert.match(styles, /\.settings__check\s*\{[^}]*min-height:\s*44px/);
+});
+
 test("le panneau Paramètres est présent et accessible", () => {
   assert.match(html, /id="settings-open"[\s\S]*?aria-label="Paramètres"/);
   assert.match(html, /aria-haspopup="dialog"/);
   assert.match(html, /<dialog class="dialog dialog--settings" id="settings-dialog"/);
   assert.match(html, /aria-labelledby="settings-title"/);
   assert.match(html, /id="settings-appearance"[\s\S]*?>1<\/span>[\s\S]*?>Apparence<\/span>/);
-  assert.match(html, /id="settings-data"[\s\S]*?>2<\/span>[\s\S]*?>Données<\/span>/);
-  assert.match(html, /id="settings-about"[\s\S]*?>3<\/span>[\s\S]*?>À propos<\/span>/);
+  assert.match(html, /id="settings-behavior"[\s\S]*?>2<\/span>[\s\S]*?>Comportement<\/span>/);
+  assert.match(html, /id="settings-data"[\s\S]*?>3<\/span>[\s\S]*?>Données<\/span>/);
+  assert.match(html, /id="settings-about"[\s\S]*?>4<\/span>[\s\S]*?>À propos<\/span>/);
 
   for (const value of ["auto", "light", "dark"]) {
     assert.ok(
