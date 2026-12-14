@@ -16,6 +16,31 @@
   const APP_VERSION = "2.2.0";
   const LOCK_NAME = "taches.store";
   const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+  // ---------------------------------------------------------------------------
+  // BL-04-N1 — Taxonomie centralisée des motifs
+  // ---------------------------------------------------------------------------
+  // REASONS est le REGISTRE UNIQUE des motifs : aucun littéral de motif n'est
+  // écrit ailleurs dans app.js (contrôlé par tests/d1-reasons.test.js).
+  //
+  // Choix explicite, motif par motif, pour les douze motifs internes :
+  //   storage-unavailable   → intégré à REASONS (public   → message dédié)
+  //   storage-quota         → intégré à REASONS (public   → message dédié)
+  //   invalid-state         → intégré à REASONS (public   → message dédié)
+  //   business-refusal      → intégré à REASONS (public   → message dédié)
+  //   mutator-error         → intégré à REASONS (interne  → message générique)
+  //   validation-failed     → intégré à REASONS (interne  → message générique)
+  //   lock-unavailable      → intégré à REASONS (public   → constante centrale
+  //                           obligatoire, jamais de littéral)
+  //   memory-divergent      → intégré à REASONS (accompagne un succès
+  //                           persisté, jamais un échec : son message
+  //                           d'échec reste le message générique)
+  //   internal-error        → intégré à REASONS (interne  → message générique)
+  //   no-edit-in-progress   → intégré à REASONS (interne  → message générique)
+  //   invalid-value         → intégré à REASONS (interne  → porté par le
+  //                           message inline de l'éditeur)
+  //   invalid-mutator       → CONVERSION : commit() ne retourne jamais ce
+  //                           code, il le requalifie en internal-error avant
+  //                           sa sortie (détail conservé par console.warn).
   const REASONS = Object.freeze({
     STORAGE_UNAVAILABLE: "storage-unavailable",
     STORAGE_QUOTA: "storage-quota",
@@ -25,7 +50,35 @@
     VALIDATION_FAILED: "validation-failed",
     LOCK_UNAVAILABLE: "lock-unavailable",
     MEMORY_DIVERGENT: "memory-divergent",
+    INTERNAL_ERROR: "internal-error",
+    NO_EDIT_IN_PROGRESS: "no-edit-in-progress",
+    INVALID_VALUE: "invalid-value",
+    INVALID_MUTATOR: "invalid-mutator",
   });
+
+  // Motifs publics : seuls ceux-ci possèdent un message dédié. Tout autre
+  // motif reçoit le message générique, quelle que soit son origine.
+  // storage-unavailable reste public : le stockage indisponible (lecture ou
+  // écriture) est un incident utilisateur-facing et non un motif interne ; son
+  // message dédié est celui qui existait avant l'audit, afin de ne pas
+  // modifier le comportement observable des tests existants.
+  const PUBLIC_REASONS = Object.freeze([
+    REASONS.BUSINESS_REFUSAL,
+    REASONS.STORAGE_QUOTA,
+    REASONS.INVALID_STATE,
+    REASONS.LOCK_UNAVAILABLE,
+    REASONS.STORAGE_UNAVAILABLE,
+  ]);
+
+  const GENERIC_FAILURE_MESSAGE =
+    "L’action n’a pas pu être terminée. Vos données sont inchangées.";
+  // Message d'échec propre à l'éditeur (B-03). Il est nommé ici pour ne pas
+  // laisser de littéral d'erreur dispersé dans le code : l'éditeur annonce
+  // toujours cet échec d'enregistrement, quel que soit le motif sous-jacent
+  // (quota, stockage indisponible, erreur interne), et le bandeau porte le
+  // détail (voir commit(), étape 6).
+  const EDIT_SAVE_FAILED_MESSAGE =
+    "Sauvegarde impossible : la modification n’a pas été enregistrée.";
   const FILTERS = ["all", "active", "done"];
   const SORTS = ["manual", "new", "old", "todo"];
   const SORT_LABELS = {
@@ -143,6 +196,12 @@
   let editingId = null;
   let editDraft = { id: null, value: "" };
   let editError = null;
+  // BL-05 : suivi des révisions du brouillon d'édition. Chaque modification
+  // RÉELLE du brouillon crée une nouvelle révision. Une sauvegarde capture la
+  // révision au démarrage et ne se termine que lorsque la dernière révision
+  // est persistée : une saisie pendant l'attente du verrou n'est jamais perdue.
+  let editRevision = 0;
+  let editSavedRevision = 0;
   let editSaveInFlight = null;
   let onToastAction = null;
   let toastTimer = null;
@@ -285,20 +344,42 @@
     return Boolean(result) && result.ok === true && result.persisted === true;
   }
 
-  function announceCommitFailure(result, fallback = "Action impossible : la sauvegarde a échoué.") {
-    const reason = result && result.reason;
+  // BL-04-N1 : correspondance motif → message. Les seuls motifs publics ont
+  // un message dédié ; tous les autres (internes) reçoivent le message
+  // générique exact. Ce message ne dépend d'aucun état : il ne peut donc
+  // jamais annoncer à tort une réussite.
+  function failureMessage(reason) {
     if (reason === REASONS.BUSINESS_REFUSAL) {
-      announce("Action impossible : la tâche visée n’existe plus.");
-    } else if (reason === REASONS.STORAGE_QUOTA) {
-      announce("Stockage plein : exportez vos tâches, puis libérez de l’espace.");
-    } else if (reason === REASONS.INVALID_STATE) {
-      announce("Données enregistrées illisibles : action impossible.");
-    } else if (reason === REASONS.LOCK_UNAVAILABLE) {
-      announce("Action impossible : le verrou de stockage est indisponible.");
-    } else {
-      announce(fallback);
+      return "Action impossible : la tâche visée n’existe plus.";
     }
+    if (reason === REASONS.STORAGE_QUOTA) {
+      return "Stockage plein : exportez vos tâches, puis libérez de l’espace.";
+    }
+    if (reason === REASONS.INVALID_STATE) {
+      return "Données enregistrées illisibles : action impossible.";
+    }
+    if (reason === REASONS.LOCK_UNAVAILABLE) {
+      return "Action impossible : le verrou de stockage est indisponible.";
+    }
+    if (reason === REASONS.STORAGE_UNAVAILABLE) {
+      return "Action impossible : la sauvegarde a échoué.";
+    }
+    return GENERIC_FAILURE_MESSAGE;
   }
+
+  function announceCommitFailure(result) {
+    announce(failureMessage(result && result.reason));
+  }
+
+  // BL-04-N1 : contrat de taxonomie exposé en lecture seule à la recette.
+  // Table de constantes et fonction pure : aucun état, aucune écriture, aucune
+  // action possible depuis cet objet.
+  window.TodoReasons = Object.freeze({
+    reasons: REASONS,
+    publicReasons: PUBLIC_REASONS,
+    genericMessage: GENERIC_FAILURE_MESSAGE,
+    messageFor: failureMessage,
+  });
 
   function guardAsync(label, promise) {
     if (!promise || typeof promise.catch !== "function") return promise;
@@ -310,12 +391,16 @@
   }
 
   function setStorageProblem(message) {
+    // BL-04-N2 : pose ou met à jour le bandeau. Indépendant de memoryDivergent.
     storageError = message;
     storageBroken = true;
     storageMessage.textContent = message;
     storageBanner.hidden = false;
   }
 
+  // BL-04-N2 : SEUL chemin de retrait du bandeau. Il n'est appelé qu'après une
+  // réussite réellement persistée (commit, étape 8) ou après une réessai
+  // confirmée. Aucun échec, aucune divergence ne passe par ici.
   function clearStorageProblem() {
     storageError = "";
     storageBroken = false;
@@ -338,16 +423,13 @@
   }
 
   function setMemoryDivergent(message) {
+    // BL-04-N2 : la divergence ne fait que CHANGER LE TEXTE du bandeau.
+    // Elle l'affiche s'il est masqué, mais ne peut jamais le supprimer, ni
+    // empêcher un échec d'écriture de le mettre à jour ensuite.
     memoryDivergent = true;
     storageError = message;
     storageMessage.textContent = message;
     storageBanner.hidden = false;
-  }
-
-  function clearMemoryDivergent() {
-    memoryDivergent = false;
-    storageError = "";
-    storageBanner.hidden = true;
   }
 
   async function commit(mutator, options = {}) {
@@ -414,9 +496,13 @@
             return { ok: false, persisted: false, reason: REASONS.BUSINESS_REFUSAL };
           }
           if (!Array.isArray(next)) {
+            // BL-04-N1 : CONVERSION avant la sortie de commit(). Le code
+            // interne « invalid-mutator » n'est jamais retourné : il est
+            // journalisé puis requalifié en motif centralisé internal-error.
+            console.warn(`Mutateur invalide de la transaction (${REASONS.INVALID_MUTATOR})`);
             publishBaseIfDivergent();
             safeRender();
-            return { ok: false, persisted: false, reason: "invalid-mutator" };
+            return { ok: false, persisted: false, reason: REASONS.INTERNAL_ERROR };
           }
 
           // 5. B-05 : garde de validation SOUS VERROU, avant toute écriture.
@@ -447,14 +533,16 @@
           if (!writeResult.ok || !writeResult.persisted) {
             const reason =
               (writeResult && writeResult.reason) || REASONS.STORAGE_UNAVAILABLE;
-            // B-02 : un échec d'écriture POSE le bandeau, il ne l'efface pas.
-            if (!memoryDivergent) {
-              setStorageProblem(
-                reason === REASONS.STORAGE_QUOTA
-                  ? "Stockage plein — la modification n’a pas été enregistrée. Exportez vos tâches pour les sécuriser."
-                  : saveFailedMessage()
-              );
-            }
+            // BL-04-N2 : TOUTE écriture échouée pose ou met à jour le bandeau,
+            // indépendamment de memoryDivergent. La divergence a pu changer le
+            // texte plus tôt dans la transaction, mais elle ne peut jamais
+            // empêcher l'échec d'écriture d'être signalé, ni supprimer le
+            // bandeau.
+            setStorageProblem(
+              reason === REASONS.STORAGE_QUOTA
+                ? "Stockage plein — la modification n’a pas été enregistrée. Exportez vos tâches pour les sécuriser."
+                : saveFailedMessage()
+            );
             // En cas de divergence, ne publier que l'état déjà persisté.
             publishBaseIfDivergent();
             safeRender();
@@ -465,8 +553,11 @@
           //    L invariant D1-B : ok === true => persisted === true, sans exception.
           tasks = next;
 
-          // 8. B-07 / B-02 : le bandeau de divergence survit au succes ; un
-          //    problème de sauvegarde antérieur n'est levé qu'ici.
+          // 8. B-07 / BL-04-N2 : le bandeau n'est retiré QU'ICI, c'est-à-dire
+          //    seulement après une réussite réellement persistée. Un succès en
+          //    présence de divergence resynchronise mais conserve le bandeau ;
+          //    un succès sans divergence relève le problème de sauvegarde
+          //    antérieur. Aucun autre chemin du fichier ne masque le bandeau.
           if (memoryDivergent) {
             announce("Données resynchronisées depuis le stockage.");
           } else if (storageError) {
@@ -486,7 +577,7 @@
           // B-08 : échec interne authentifié, distinct du verrou.
           console.warn("Echec interne de la transaction de stockage", error);
           safeRender();
-          return { ok: false, persisted: false, reason: "internal-error" };
+          return { ok: false, persisted: false, reason: REASONS.INTERNAL_ERROR };
         }
       });
       // Le résultat est celui renvoyé par le callback du verrou via la promesse.
@@ -495,7 +586,7 @@
       // L'acquisition du verrou a échoué : SEUL ce cas est « verrou ».
       // Aucun exécuteur de secours hors verrou.
       console.warn("Echec du verrou de stockage", error);
-      return { ok: false, persisted: false, reason: "lock-unavailable" };
+      return { ok: false, persisted: false, reason: REASONS.LOCK_UNAVAILABLE };
     }
   }
 
@@ -1093,17 +1184,24 @@
   }
 
   async function performSaveEdit() {
-    if (!editingId) return { ok: false, persisted: false, reason: "no-edit-in-progress" };
+    if (!editingId) {
+      return { ok: false, persisted: false, reason: REASONS.NO_EDIT_IN_PROGRESS };
+    }
     const id = editingId;
     const editor = list.querySelector(
       `.item[data-id="${cssEscape(id)}"] .item__editor`
     );
-    const raw = editDraft.id === id ? editDraft.value : editor ? editor.value : "";
+    // BL-05 : valeur ET révision du brouillon sont capturées au démarrage de
+    // la sauvegarde. Le brouillon n'est retenu que s'il appartient bien à la
+    // tâche en cours d'édition (vérification de l'id de tâche).
+    const revision = editRevision;
+    const draft = editDraft.id === id ? editDraft.value : null;
+    const raw = draft !== null ? draft : editor ? editor.value : "";
     const value = raw.trim();
 
     if (!value) {
       editError = { id, message: "Le texte ne peut pas être vide." };
-      return { ok: false, persisted: false, reason: "invalid-value" };
+      return { ok: false, persisted: false, reason: REASONS.INVALID_VALUE };
     }
 
     // B-06 : l'ancien texte est capturé dans la closure du mutateur, sous
@@ -1150,10 +1248,10 @@
         editDraft = { id: null, value: "" };
         editError = null;
         pendingStorageRefresh = false;
-      } else if (reason !== "invalid-value") {
+      } else if (reason !== REASONS.INVALID_VALUE) {
         // B-03 : l'échec est annoncé. Le bandeau est posé par commit (B-02)
         // et la saisie reste en place pour permettre une nouvelle tentative.
-        announce("Sauvegarde impossible : la modification n’a pas été enregistrée.");
+        announce(EDIT_SAVE_FAILED_MESSAGE);
       }
       safeRender();
       return { ok: false, persisted: false, reason };
@@ -1168,13 +1266,41 @@
       });
     }
 
+    // BL-05 : la valeur persistée correspond à la révision capturée au
+    // démarrage de cette sauvegarde.
+    editSavedRevision = revision;
+
     // B-01 : la publication a été faite par commit lui-même, uniquement
     // après persistance confirmée. On ne republie jamais un état stale.
-    editingId = null;
-    editDraft = { id: null, value: "" };
-    editError = null;
-    pendingStorageRefresh = false;
+    // BL-05 : l'éditeur ne se referme qu'après persistance de la DERNIÈRE
+    // révision du brouillon. Une saisie survenue pendant la sauvegarde laisse
+    // le brouillon ouvert : runEditSaveLoop() enchaîne alors une écriture
+    // séquentielle suivante avec la valeur la plus récente.
+    if (editDraft.id === id && editRevision === revision) {
+      editingId = null;
+      editDraft = { id: null, value: "" };
+      editError = null;
+      pendingStorageRefresh = false;
+    }
     return { ok: true, persisted: true, reason: null };
+  }
+
+  // BL-05 : sauvegarde séquentielle du brouillon. Chaque écriture attend la
+  // précédente — aucune écriture concurrente non sérialisée — et la boucle ne
+  // s'arrête que lorsque la dernière révision est persistée, que l'édition est
+  // terminée, ou que la sauvegarde a échoué (l'échec n'est jamais relancé
+  // automatiquement : il reste visible et relançable par l'utilisateur).
+  async function runEditSaveLoop() {
+    let result = await performSaveEdit();
+    while (
+      result &&
+      result.ok === true &&
+      editingId &&
+      editRevision !== editSavedRevision
+    ) {
+      result = await performSaveEdit();
+    }
+    return result;
   }
 
   function saveEditSync() {
@@ -1182,7 +1308,7 @@
     // sur Enregistrer ou pointerdown partagent la même promesse ; les
     // doubles événements ne produisent donc jamais deux écritures.
     if (!editSaveInFlight) {
-      editSaveInFlight = performSaveEdit().finally(() => {
+      editSaveInFlight = runEditSaveLoop().finally(() => {
         editSaveInFlight = null;
       });
     }
@@ -1358,6 +1484,12 @@
       body.append(row, error);
 
       editor.addEventListener("input", () => {
+        // BL-05 : seule une modification RÉELLE du brouillon crée une
+        // nouvelle révision. C'est elle qui signale, en fin de sauvegarde,
+        // qu'une saisie est survenue pendant l'attente du verrou.
+        if (editDraft.id !== task.id || editDraft.value !== editor.value) {
+          editRevision += 1;
+        }
         editDraft = { id: task.id, value: editor.value };
         if (editError && editError.id === task.id) {
           editError = null;
