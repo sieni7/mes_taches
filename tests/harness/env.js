@@ -49,7 +49,13 @@ if (!process.env.HARNESS_VERBOSE) {
 // ---------------------------------------------------------------------------
 function createStorage() {
   const map = new Map();
-  const state = { failWrites: false, failReads: false, reads: 0, writes: [] };
+  const state = {
+    failWrites: false,
+    writeFailure: "unavailable",
+    failReads: false,
+    reads: 0,
+    writes: [],
+  };
 
   return {
     state,
@@ -61,7 +67,15 @@ function createStorage() {
       return map.has(name) ? map.get(name) : null;
     },
     setItem(key, value) {
-      if (state.failWrites) throw new Error("QuotaExceededError : écriture refusée");
+      if (state.failWrites) {
+        if (state.writeFailure === "quota") {
+          const error = new Error("QuotaExceededError : écriture refusée");
+          error.name = "QuotaExceededError";
+          error.code = 22;
+          throw error;
+        }
+        throw new Error("SecurityError : écriture refusée");
+      }
       const name = String(key);
       map.set(name, String(value));
       state.writes.push({ key: name, value: String(value) });
@@ -556,8 +570,9 @@ function createApp(options = {}) {
     makeFile(content, name) {
       return new FakeFile(content, name);
     },
-    setFailWrites(value) {
+    setFailWrites(value, failure = "unavailable") {
       storage.state.failWrites = Boolean(value);
+      storage.state.writeFailure = failure;
     },
     setFailReads(value) {
       storage.state.failReads = Boolean(value);

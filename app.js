@@ -16,6 +16,16 @@
   const APP_VERSION = "2.2.0";
   const LOCK_NAME = "taches.store";
   const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+  const REASONS = Object.freeze({
+    STORAGE_UNAVAILABLE: "storage-unavailable",
+    STORAGE_QUOTA: "storage-quota",
+    INVALID_STATE: "invalid-state",
+    BUSINESS_REFUSAL: "business-refusal",
+    MUTATOR_ERROR: "mutator-error",
+    VALIDATION_FAILED: "validation-failed",
+    LOCK_UNAVAILABLE: "lock-unavailable",
+    MEMORY_DIVERGENT: "memory-divergent",
+  });
   const FILTERS = ["all", "active", "done"];
   const SORTS = ["manual", "new", "old", "todo"];
   const SORT_LABELS = {
@@ -133,6 +143,7 @@
   let editingId = null;
   let editDraft = { id: null, value: "" };
   let editError = null;
+  let editSaveInFlight = null;
   let onToastAction = null;
   let toastTimer = null;
   let hideTimer = null;
@@ -200,13 +211,43 @@
   }
 
   function readStore() {
+    let raw;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { tasks: [], error: "" };
-      return { tasks: Core.normalizeTasks(JSON.parse(raw)), error: "" };
+      raw = localStorage.getItem(STORAGE_KEY);
     } catch {
-      return { tasks: null, error: "Impossible de lire les tâches enregistrées." };
+      return {
+        tasks: null,
+        error: "Impossible de lire les tâches enregistrées.",
+        reason: REASONS.STORAGE_UNAVAILABLE,
+      };
     }
+    if (!raw) return { tasks: [], error: "", reason: null };
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        return {
+          tasks: null,
+          error: "Données enregistrées illisibles — structure inattendue.",
+          reason: REASONS.INVALID_STATE,
+        };
+      }
+      return { tasks: Core.normalizeTasks(parsed), error: "", reason: null };
+    } catch {
+      return {
+        tasks: null,
+        error: "Données enregistrées illisibles — contenu JSON invalide.",
+        reason: REASONS.INVALID_STATE,
+      };
+    }
+  }
+
+  function isQuotaError(error) {
+    if (!error) return false;
+    return (
+      error.name === "QuotaExceededError" ||
+      error.code === 22 ||
+      /quota|espace[^a-z]*plein/i.test(String(error.message || ""))
+    );
   }
 
   function writeStore(nextTasks) {
@@ -216,7 +257,12 @@
     } catch (error) {
       // B-08 : le motif est porté par writeStore lui-même ; il n'est jamais
       // requalifié plus haut en « verrou indisponible ».
-      return { ok: false, persisted: false, reason: "storage-unavailable", error };
+      return {
+        ok: false,
+        persisted: false,
+        reason: isQuotaError(error) ? REASONS.STORAGE_QUOTA : REASONS.STORAGE_UNAVAILABLE,
+        error,
+      };
     }
   }
 
@@ -237,6 +283,30 @@
 
   function committed(result) {
     return Boolean(result) && result.ok === true && result.persisted === true;
+  }
+
+  function announceCommitFailure(result, fallback = "Action impossible : la sauvegarde a échoué.") {
+    const reason = result && result.reason;
+    if (reason === REASONS.BUSINESS_REFUSAL) {
+      announce("Action impossible : la tâche visée n’existe plus.");
+    } else if (reason === REASONS.STORAGE_QUOTA) {
+      announce("Stockage plein : exportez vos tâches, puis libérez de l’espace.");
+    } else if (reason === REASONS.INVALID_STATE) {
+      announce("Données enregistrées illisibles : action impossible.");
+    } else if (reason === REASONS.LOCK_UNAVAILABLE) {
+      announce("Action impossible : le verrou de stockage est indisponible.");
+    } else {
+      announce(fallback);
+    }
+  }
+
+  function guardAsync(label, promise) {
+    if (!promise || typeof promise.catch !== "function") return promise;
+    return promise.catch((error) => {
+      console.warn(`Echec asynchrone (${label})`, error);
+      announce("Action impossible : une erreur interne est survenue.");
+      safeRender();
+    });
   }
 
   function setStorageProblem(message) {
@@ -290,7 +360,7 @@
 
     // DECISION 1 : Web Locks indisponible -> refus instantane.
     if (!navigator.locks || typeof navigator.locks.request !== "function") {
-      return { ok: false, persisted: false, reason: "lock-unavailable" };
+      return { ok: false, persisted: false, reason: REASONS.LOCK_UNAVAILABLE };
     }
 
     // 1. Demander l'acces au verrou et executer la transaction.
@@ -305,7 +375,11 @@
           if (latest.tasks === null) {
             setStorageProblem(latest.error || "Lecture impossible.");
             safeRender();
-            return { ok: false, persisted: false, reason: "storage-unavailable" };
+            return {
+              ok: false,
+              persisted: false,
+              reason: latest.reason || REASONS.STORAGE_UNAVAILABLE,
+            };
           }
           const base = latest.tasks;
 
@@ -331,7 +405,13 @@
             console.warn("Echec du mutateur de la transaction", error);
             publishBaseIfDivergent();
             safeRender();
-            return { ok: false, persisted: false, reason: "mutator-failed" };
+            return { ok: false, persisted: false, reason: REASONS.MUTATOR_ERROR };
+          }
+          if (next === null) {
+            // Refus métier explicite : aucun mutateur invalide, aucune écriture.
+            publishBaseIfDivergent();
+            safeRender();
+            return { ok: false, persisted: false, reason: REASONS.BUSINESS_REFUSAL };
           }
           if (!Array.isArray(next)) {
             publishBaseIfDivergent();
@@ -348,7 +428,7 @@
               console.warn("Echec de la validation de la transaction", error);
               publishBaseIfDivergent();
               safeRender();
-              return { ok: false, persisted: false, reason: "validation-failed" };
+              return { ok: false, persisted: false, reason: REASONS.VALIDATION_FAILED };
             }
             if (verdict) {
               publishBaseIfDivergent();
@@ -356,7 +436,8 @@
               return {
                 ok: false,
                 persisted: false,
-                reason: verdict.reason || "validation-failed",
+                reason: verdict.reason || REASONS.VALIDATION_FAILED,
+                detail: verdict.detail || null,
               };
             }
           }
@@ -364,16 +445,20 @@
           // 6. Sérialiser et écrire.
           const writeResult = writeStore(next);
           if (!writeResult.ok || !writeResult.persisted) {
+            const reason =
+              (writeResult && writeResult.reason) || REASONS.STORAGE_UNAVAILABLE;
             // B-02 : un échec d'écriture POSE le bandeau, il ne l'efface pas.
-            if (!memoryDivergent) setStorageProblem(saveFailedMessage());
+            if (!memoryDivergent) {
+              setStorageProblem(
+                reason === REASONS.STORAGE_QUOTA
+                  ? "Stockage plein — la modification n’a pas été enregistrée. Exportez vos tâches pour les sécuriser."
+                  : saveFailedMessage()
+              );
+            }
             // En cas de divergence, ne publier que l'état déjà persisté.
             publishBaseIfDivergent();
             safeRender();
-            return {
-              ok: false,
-              persisted: false,
-              reason: (writeResult && writeResult.reason) || "storage-unavailable",
-            };
+            return { ok: false, persisted: false, reason };
           }
 
           // 7. B-01 : la publication n'a lieu qu'après persistance confirmee.
@@ -390,7 +475,13 @@
 
           // 9. Rendu : il ne peut pas modifier l'issue de la transaction.
           safeRender();
-          return { ok: true, persisted: true, reason: null };
+          // Le motif memory-divergent accompagne un succès persisté : il
+          // signale une resynchronisation, jamais un échec d'écriture.
+          return {
+            ok: true,
+            persisted: true,
+            reason: memoryDivergent ? REASONS.MEMORY_DIVERGENT : null,
+          };
         } catch (error) {
           // B-08 : échec interne authentifié, distinct du verrou.
           console.warn("Echec interne de la transaction de stockage", error);
@@ -665,10 +756,10 @@
   function undoLast() {
     for (let index = history.length - 1; index >= 0; index -= 1) {
       if (!history[index].undone) {
-        undoEntry(history[index].id);
-        return;
+        return undoEntry(history[index].id);
       }
     }
+    return null;
   }
 
   function startToastTimer(ms) {
@@ -758,15 +849,21 @@
         const duplicate = next.some(
           (item) => item.id !== task.id && Core.normalizeForSearch(item.text) === key
         );
-        return duplicate ? { reason: "duplicate" } : null;
+        return duplicate
+          ? { reason: REASONS.BUSINESS_REFUSAL, detail: "duplicate" }
+          : null;
       },
     });
     if (!committed(result)) {
-      if (result && result.reason === "duplicate") {
+      if (
+        result &&
+        result.reason === REASONS.BUSINESS_REFUSAL &&
+        result.detail === "duplicate"
+      ) {
         showFormError("Cette tâche existe déjà.");
         input.select();
       } else {
-        announce("Action impossible : la sauvegarde a échoué.");
+        announceCommitFailure(result);
       }
       return false;
     }
@@ -786,16 +883,26 @@
   }
 
   async function toggleTask(id) {
-    const before = tasks.find((task) => task.id === id);
-    if (!before) return;
-    const nextDone = !before.done;
+    // BL-03 : l'état cible est calculé depuis l'état relu SOUS VERROU. Un
+    // snapshot mémoire antérieur ne peut ni écraser une bascule concurrente
+    // ni produire un inverse d'annulation faux.
+    let before = null;
+    let nextDone = null;
 
     const result = await commit((current) => {
-      if (!current.some((task) => task.id === id)) return null;
+      const target = current.find((task) => task.id === id);
+      if (!target) return null;
+      before = { ...target };
+      nextDone = !target.done;
       return current.map((task) => (task.id === id ? { ...task, done: nextDone } : task));
     });
     if (!committed(result)) {
-      announce("Action impossible : la sauvegarde a échoué.");
+      if (result && result.reason === REASONS.BUSINESS_REFUSAL) {
+        announce("Cette tâche n’existe plus dans le stockage.");
+        refreshFromStorage();
+        return;
+      }
+      announceCommitFailure(result);
       return;
     }
 
@@ -824,7 +931,7 @@
     if (!task) return;
 
     if (!settings.confirmDelete) {
-      performDelete(id);
+      guardAsync("suppression", performDelete(id));
       return;
     }
 
@@ -839,22 +946,30 @@
   }
 
   async function performDelete(id) {
-    const index = tasks.findIndex((task) => task.id === id);
-    if (index === -1) return;
-    const removed = { ...tasks[index] };
+    // BL-03 : la tâche supprimée et son index sont capturés sous verrou.
+    let removed = null;
+    let removedIndex = -1;
 
     const result = await commit((current) => {
-      if (!current.some((task) => task.id === id)) return null;
+      const index = current.findIndex((task) => task.id === id);
+      if (index === -1) return null;
+      removed = { ...current[index] };
+      removedIndex = index;
       return current.filter((task) => task.id !== id);
     });
     if (!committed(result)) {
-      announce("Action impossible : la sauvegarde a échoué.");
+      if (result && result.reason === REASONS.BUSINESS_REFUSAL) {
+        announce("Cette tâche n’existe plus dans le stockage.");
+        refreshFromStorage();
+        return;
+      }
+      announceCommitFailure(result);
       return;
     }
 
     const entry = recordHistory({
       label: `Suppression de « ${truncate(removed.text, 30)} »`,
-      inverse: (current) => Core.insertAt(current, removed, index),
+      inverse: (current) => Core.insertAt(current, removed, removedIndex),
     });
 
     announce(`Tâche supprimée : ${removed.text}. Ctrl+Z pour annuler.`);
@@ -867,15 +982,30 @@
   }
 
   async function performClearDone() {
-    const removed = [];
-    tasks.forEach((task, index) => {
-      if (task.done) removed.push({ task: { ...task }, index });
-    });
-    if (removed.length === 0) return;
+    // BL-03 : les tâches réellement supprimées, leur ordre et leur index sont
+    // déterminés sous verrou sur l'état relu. L'historique d'annulation décrit
+    // donc exactement ce qui a été retiré, sans snapshot mémoire périmé.
+    let removed = [];
 
-    const result = await commit((current) => current.filter((task) => !task.done));
+    const result = await commit((current) => {
+      const targets = [];
+      current.forEach((task, index) => {
+        if (task.done) targets.push({ task: { ...task }, index });
+      });
+      if (targets.length === 0) {
+        removed = [];
+        return null;
+      }
+      removed = targets;
+      return current.filter((task) => !task.done);
+    });
     if (!committed(result)) {
-      announce("Action impossible : la sauvegarde a échoué.");
+      if (result && result.reason === REASONS.BUSINESS_REFUSAL) {
+        announce("Aucune tâche terminée à effacer dans le stockage.");
+        refreshFromStorage();
+        return;
+      }
+      announceCommitFailure(result);
       return;
     }
 
@@ -904,10 +1034,14 @@
 
   async function moveTaskTo(dragged, target, after) {
     if (!canReorder()) return;
-    const beforeIds = tasks.map((task) => task.id);
-    const result = await commit((current) => Core.moveTask(current, dragged, target, after));
+    // BL-03 : l'ordre d'annulation est lui aussi capturé sous verrou.
+    let beforeIds = null;
+    const result = await commit((current) => {
+      beforeIds = current.map((task) => task.id);
+      return Core.moveTask(current, dragged, target, after);
+    });
     if (!committed(result)) {
-      announce("Action impossible : la sauvegarde a échoué.");
+      announceCommitFailure(result);
       return;
     }
     recordHistory({
@@ -958,7 +1092,7 @@
     pendingStorageRefresh = false;
   }
 
-async function saveEditSync() {
+  async function performSaveEdit() {
     if (!editingId) return { ok: false, persisted: false, reason: "no-edit-in-progress" };
     const id = editingId;
     const editor = list.querySelector(
@@ -989,21 +1123,28 @@ async function saveEditSync() {
         // l'état relu du stockage, avant toute écriture.
         validate: (base, next) => {
           const target = next.find((item) => item.id === id);
-          if (!target) return { reason: "task-not-found" };
+          if (!target) {
+            return { reason: REASONS.BUSINESS_REFUSAL, detail: "task-not-found" };
+          }
           const key = Core.normalizeForSearch(value);
           const duplicate = next.some(
             (item) => item.id !== id && Core.normalizeForSearch(item.text) === key
           );
-          return duplicate ? { reason: "duplicate" } : null;
+          return duplicate
+            ? { reason: REASONS.BUSINESS_REFUSAL, detail: "duplicate" }
+            : null;
         },
       }
     );
 
     if (!committed(result)) {
-      const reason = (result && result.reason) || "storage-unavailable";
-      if (reason === "duplicate") {
+      const reason = (result && result.reason) || REASONS.STORAGE_UNAVAILABLE;
+      if (reason === REASONS.BUSINESS_REFUSAL && result.detail === "duplicate") {
         editError = { id, message: "Cette tâche existe déjà." };
-      } else if (reason === "task-not-found") {
+      } else if (
+        reason === REASONS.BUSINESS_REFUSAL &&
+        result.detail === "task-not-found"
+      ) {
         // La tâche n'existe plus : on referme l'édition sans rien inventer.
         editingId = null;
         editDraft = { id: null, value: "" };
@@ -1034,6 +1175,18 @@ async function saveEditSync() {
     editError = null;
     pendingStorageRefresh = false;
     return { ok: true, persisted: true, reason: null };
+  }
+
+  function saveEditSync() {
+    // BL-05 : un seul enregistrement d'édition en vol. Enter, focusout, clic
+    // sur Enregistrer ou pointerdown partagent la même promesse ; les
+    // doubles événements ne produisent donc jamais deux écritures.
+    if (!editSaveInFlight) {
+      editSaveInFlight = performSaveEdit().finally(() => {
+        editSaveInFlight = null;
+      });
+    }
+    return editSaveInFlight;
   }
 
   async function startEdit(task) {
@@ -1213,11 +1366,11 @@ async function saveEditSync() {
         }
       });
 
-      editor.addEventListener("keydown", (event) => {
+      editor.addEventListener("keydown", async (event) => {
         if (event.key === "Enter") {
           event.preventDefault();
           event.stopPropagation();
-          commitEdit();
+          await guardAsync("validation de l’édition", commitEdit());
         } else if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
@@ -1226,25 +1379,31 @@ async function saveEditSync() {
       });
 
       save.addEventListener("click", async () => {
-      await commitEdit();
-    });
+        await guardAsync("validation de l’édition", commitEdit());
+      });
       cancel.addEventListener("click", cancelEdit);
 
-      li.addEventListener("focusout", async (event) => {
+      li.addEventListener("focusout", (event) => {
         if (editingId !== task.id) return;
         const next = event.relatedTarget;
         if (next && li.contains(next)) return;
         window.setTimeout(async () => {
           if (editingId !== task.id) return;
-          const result = await saveEditSync();
-          if (pendingStorageRefresh) refreshFromStorage();
-          safeRender();
-          // B-04 : test booléen explicite sur l'objet résultat.
-          if (result && result.ok === false && editError) {
-            const editor = list.querySelector(
-              `.item[data-id="${cssEscape(editError.id)}"] .item__editor`
-            );
-            if (editor) editor.focus({ preventScroll: true });
+          try {
+            const result = await saveEditSync();
+            if (pendingStorageRefresh) refreshFromStorage();
+            safeRender();
+            // B-04 : test booléen explicite sur l'objet résultat.
+            if (result && result.ok === false && editError) {
+              const editor = list.querySelector(
+                `.item[data-id="${cssEscape(editError.id)}"] .item__editor`
+              );
+              if (editor) editor.focus({ preventScroll: true });
+            }
+          } catch (error) {
+            console.warn("Echec de la sauvegarde à la perte de focus", error);
+            announce("Sauvegarde impossible : une erreur interne est survenue.");
+            safeRender();
           }
         }, 0);
       });
@@ -1905,11 +2064,17 @@ async function saveEditSync() {
       return;
     }
     clearFormError();
-    if (await addTask(text)) {
-      input.value = "";
-      input.focus();
-      formButton.classList.add("is-success");
-      window.setTimeout(() => formButton.classList.remove("is-success"), 600);
+    try {
+      if (await addTask(text)) {
+        input.value = "";
+        input.focus();
+        formButton.classList.add("is-success");
+        window.setTimeout(() => formButton.classList.remove("is-success"), 600);
+      }
+    } catch (error) {
+      console.warn("Echec asynchrone de l’ajout", error);
+      announce("Action impossible : une erreur interne est survenue.");
+      safeRender();
     }
   });
 
@@ -2097,11 +2262,15 @@ async function saveEditSync() {
 
   settingsImportFile.addEventListener("change", () => {
     const file = settingsImportFile.files && settingsImportFile.files[0];
-    readImportFile(file);
+    guardAsync("lecture du fichier d’import", readImportFile(file));
   });
 
-  settingsImportMerge.addEventListener("click", () => performImport("merge"));
-  settingsImportReplace.addEventListener("click", () => performImport("replace"));
+  settingsImportMerge.addEventListener("click", () =>
+    guardAsync("import fusion", performImport("merge"))
+  );
+  settingsImportReplace.addEventListener("click", () =>
+    guardAsync("import remplacement", performImport("replace"))
+  );
   settingsImportCancel.addEventListener("click", () => closeImportPanel(true));
 
   shortcutsOpen.addEventListener("click", () => openShortcuts(shortcutsOpen));
@@ -2139,7 +2308,7 @@ async function saveEditSync() {
     const pending = pendingConfirm;
     pendingConfirm = null;
     if (confirmDialog.returnValue === "confirm" && pending) {
-      pending.onConfirm();
+      guardAsync("confirmation", pending.onConfirm());
       return;
     }
     const target = pending && pending.returnFocus;
@@ -2187,7 +2356,7 @@ storageRetry.addEventListener("click", async () => {
     const action = onToastAction;
     onToastAction = null;
     hideToast();
-    if (action) action();
+    if (action) guardAsync("action du toast", action());
   });
 
   toastClose.addEventListener("click", () => {
@@ -2207,12 +2376,12 @@ storageRetry.addEventListener("click", async () => {
     const id = item.dataset.id;
 
     if (event.target.closest(".item__check")) {
-      toggleTask(id);
+      guardAsync("bascule", toggleTask(id));
       return;
     }
     if (event.target.closest(".item__edit")) {
       const task = tasks.find((entry) => entry.id === id);
-      if (task) startEdit(task);
+      if (task) guardAsync("ouverture de l’édition", startEdit(task));
       return;
     }
     if (event.target.closest(".item__more")) {
@@ -2224,9 +2393,13 @@ storageRetry.addEventListener("click", async () => {
     if (action && item.querySelector(".item__menu")?.contains(action)) {
       event.preventDefault();
       closeMenu(false);
-      if (action.dataset.action === "up") moveWithinSection(item, -1);
-      else if (action.dataset.action === "down") moveWithinSection(item, 1);
-      else if (action.dataset.action === "delete") deleteTask(id);
+      if (action.dataset.action === "up") {
+        guardAsync("déplacement", moveWithinSection(item, -1));
+      } else if (action.dataset.action === "down") {
+        guardAsync("déplacement", moveWithinSection(item, 1));
+      } else if (action.dataset.action === "delete") {
+        deleteTask(id);
+      }
     }
   });
 
@@ -2235,7 +2408,7 @@ storageRetry.addEventListener("click", async () => {
     if (!text) return;
     const item = text.closest(".item");
     const task = item ? tasks.find((entry) => entry.id === item.dataset.id) : null;
-    if (task) startEdit(task);
+    if (task) guardAsync("ouverture de l’édition", startEdit(task));
   });
 
   list.addEventListener("keydown", (event) => {
@@ -2266,7 +2439,10 @@ storageRetry.addEventListener("click", async () => {
       const item = event.target.closest(".item");
       if (item && !event.target.closest(".item__editor")) {
         event.preventDefault();
-        moveWithinSection(item, event.key === "ArrowUp" ? -1 : 1);
+        guardAsync(
+          "déplacement",
+          moveWithinSection(item, event.key === "ArrowUp" ? -1 : 1)
+        );
       }
       return;
     }
@@ -2275,7 +2451,7 @@ storageRetry.addEventListener("click", async () => {
       event.preventDefault();
       const item = event.target.closest(".item");
       const task = item ? tasks.find((entry) => entry.id === item.dataset.id) : null;
-      if (task) startEdit(task);
+      if (task) guardAsync("ouverture de l’édition", startEdit(task));
     }
   });
 
@@ -2319,7 +2495,7 @@ storageRetry.addEventListener("click", async () => {
     event.preventDefault();
     const item = event.target.closest(".item");
     if (item && item.dataset.id !== draggedId) {
-      moveTaskTo(draggedId, item.dataset.id, overAfter);
+      guardAsync("déplacement", moveTaskTo(draggedId, item.dataset.id, overAfter));
     }
     draggedId = null;
     overId = null;
@@ -2392,7 +2568,7 @@ storageRetry.addEventListener("click", async () => {
 
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !inField) {
       event.preventDefault();
-      undoLast();
+      guardAsync("annulation", undoLast());
       return;
     }
 
