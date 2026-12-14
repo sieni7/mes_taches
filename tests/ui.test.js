@@ -67,3 +67,10 @@ test("le choix de thème est persisté et appliqué", () => {
   assert.match(app, /Theme\.set\(preference\)/);
   assert.match(app, /Theme\.KEY/);
 });
+
+test("le layout et le dialogue restent adaptables avec un texte agrandi", () => {
+  assert.match(styles, /\.app\s*\{[^}]*min-width:\s*0\s*;/s);
+  assert.match(styles, /\.dialog__header\s*\{[^}]*flex-wrap:\s*wrap\s*;/s);
+  assert.match(styles, /\.settings__group\s*\{[^}]*min-width:\s*0\s*;/s);
+  assert.match(styles, /\.segmented\s*\{[^}]*flex-wrap:\s*wrap\s*;/s);
+});

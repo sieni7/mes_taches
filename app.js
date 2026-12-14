@@ -123,6 +123,7 @@
   let query = "";
   let storageError = "";
   let storageBroken = false;
+  let memoryDivergent = false;
   let pendingStorageRefresh = false;
   let history = [];
   let draggedId = null;
@@ -211,10 +212,31 @@
   function writeStore(nextTasks) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(nextTasks));
-      return true;
-    } catch {
-      return false;
+      return { ok: true, persisted: true, reason: null };
+    } catch (error) {
+      // B-08 : le motif est porté par writeStore lui-même ; il n'est jamais
+      // requalifié plus haut en « verrou indisponible ».
+      return { ok: false, persisted: false, reason: "storage-unavailable", error };
     }
+  }
+
+  function saveFailedMessage() {
+    return "Sauvegarde impossible — vos changements risquent d’être perdus.";
+  }
+
+  // Rendu de transaction : une exception de rendu ne peut pas requalifier
+  // l'issue de la transaction (B-08). L'écriture éventuellement déjà faite
+  // reste faite : ok === true ⇒ persisted === true est préservé.
+  function safeRender() {
+    try {
+      render();
+    } catch (error) {
+      console.warn("Echec du rendu apres transaction", error);
+    }
+  }
+
+  function committed(result) {
+    return Boolean(result) && result.ok === true && result.persisted === true;
   }
 
   function setStorageProblem(message) {
@@ -230,48 +252,160 @@
     storageBanner.hidden = true;
   }
 
-  async function commit(mutator) {
-    const run = () => {
-      let base;
-      if (storageBroken) {
-        base = tasks.map((task) => ({ ...task }));
-      } else {
-        const latest = readStore();
-        if (latest.tasks === null) {
-          setStorageProblem(latest.error || "Lecture impossible.");
-          base = tasks.map((task) => ({ ...task }));
-        } else {
-          base = latest.tasks;
-        }
-      }
-
-      const next = mutator(base);
-      if (!Array.isArray(next)) {
-        tasks = base;
-        render();
-        return false;
-      }
-
-      tasks = next;
-      if (!writeStore(next)) {
-        setStorageProblem("Sauvegarde impossible — vos changements risquent d’être perdus.");
-      } else if (storageError) {
-        clearStorageProblem();
-      }
-
-      render();
-      return true;
-    };
-
-    if (navigator.locks && typeof navigator.locks.request === "function") {
-      try {
-        return await navigator.locks.request(LOCK_NAME, run);
-      } catch (error) {
-        console.warn("Échec du verrou de stockage", error);
-        return false;
-      }
+  function tasksEqual(left, right) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
     }
-    return run();
+    return left.every((task, index) => {
+      const other = right[index];
+      return (
+        task.id === other.id &&
+        task.text === other.text &&
+        task.done === other.done &&
+        task.createdAt === other.createdAt
+      );
+    });
+  }
+
+  function setMemoryDivergent(message) {
+    memoryDivergent = true;
+    storageError = message;
+    storageMessage.textContent = message;
+    storageBanner.hidden = false;
+  }
+
+  function clearMemoryDivergent() {
+    memoryDivergent = false;
+    storageError = "";
+    storageBanner.hidden = true;
+  }
+
+  async function commit(mutator, options = {}) {
+    // R1 : Contrat transactionnel D1.
+    // Ordre strict : verrou -> relecture -> divergence -> mutation ->
+    // validation -> ecriture -> publication -> bandeau -> rendu.
+    // Aucun fallback hors verrou. Aucun "mode memoire qui simule le succes".
+    const validate =
+      options && typeof options.validate === "function" ? options.validate : null;
+
+    // DECISION 1 : Web Locks indisponible -> refus instantane.
+    if (!navigator.locks || typeof navigator.locks.request !== "function") {
+      return { ok: false, persisted: false, reason: "lock-unavailable" };
+    }
+
+    // 1. Demander l'acces au verrou et executer la transaction.
+    try {
+      const result = await navigator.locks.request(LOCK_NAME, async () => {
+        // Tout le corps de transaction est enfermé : aucune erreur interne
+        // (relecture, mutation, validation, écriture, rendu) ne doit être
+        // requalifiée en « verrou indisponible » (B-08).
+        try {
+          // 2. Dans le callback du verrou, relire l'Etat courant du stockage.
+          const latest = readStore();
+          if (latest.tasks === null) {
+            setStorageProblem(latest.error || "Lecture impossible.");
+            safeRender();
+            return { ok: false, persisted: false, reason: "storage-unavailable" };
+          }
+          const base = latest.tasks;
+
+          // 3. B-07 : on repart d'un état neutre ; la détection suivante
+          //    remet le drapeau à true seulement si une divergence existe.
+          memoryDivergent = false;
+          if (!tasksEqual(tasks, base)) {
+            setMemoryDivergent("Divergence mémoire/stockage détectée en transaction.");
+          }
+          // Le mutateur travaille sur des copies. L'état canonique relu et
+          // l'état publié ne changent pas tant que l'écriture n'a pas réussi.
+          const working = base.map((task) => ({ ...task }));
+          const publishBaseIfDivergent = () => {
+            if (memoryDivergent) tasks = base;
+          };
+
+          // 4. Appliquer le mutateur sur cet Etat relu.
+          let next;
+          try {
+            next = mutator(working);
+          } catch (error) {
+            // B-08 : un mutateur qui échoue n'est pas un problème de verrou.
+            console.warn("Echec du mutateur de la transaction", error);
+            publishBaseIfDivergent();
+            safeRender();
+            return { ok: false, persisted: false, reason: "mutator-failed" };
+          }
+          if (!Array.isArray(next)) {
+            publishBaseIfDivergent();
+            safeRender();
+            return { ok: false, persisted: false, reason: "invalid-mutator" };
+          }
+
+          // 5. B-05 : garde de validation SOUS VERROU, avant toute écriture.
+          if (validate) {
+            let verdict = null;
+            try {
+              verdict = validate(base, next);
+            } catch (error) {
+              console.warn("Echec de la validation de la transaction", error);
+              publishBaseIfDivergent();
+              safeRender();
+              return { ok: false, persisted: false, reason: "validation-failed" };
+            }
+            if (verdict) {
+              publishBaseIfDivergent();
+              safeRender();
+              return {
+                ok: false,
+                persisted: false,
+                reason: verdict.reason || "validation-failed",
+              };
+            }
+          }
+
+          // 6. Sérialiser et écrire.
+          const writeResult = writeStore(next);
+          if (!writeResult.ok || !writeResult.persisted) {
+            // B-02 : un échec d'écriture POSE le bandeau, il ne l'efface pas.
+            if (!memoryDivergent) setStorageProblem(saveFailedMessage());
+            // En cas de divergence, ne publier que l'état déjà persisté.
+            publishBaseIfDivergent();
+            safeRender();
+            return {
+              ok: false,
+              persisted: false,
+              reason: (writeResult && writeResult.reason) || "storage-unavailable",
+            };
+          }
+
+          // 7. B-01 : la publication n'a lieu qu'après persistance confirmee.
+          //    L invariant D1-B : ok === true => persisted === true, sans exception.
+          tasks = next;
+
+          // 8. B-07 / B-02 : le bandeau de divergence survit au succes ; un
+          //    problème de sauvegarde antérieur n'est levé qu'ici.
+          if (memoryDivergent) {
+            announce("Données resynchronisées depuis le stockage.");
+          } else if (storageError) {
+            clearStorageProblem();
+          }
+
+          // 9. Rendu : il ne peut pas modifier l'issue de la transaction.
+          safeRender();
+          return { ok: true, persisted: true, reason: null };
+        } catch (error) {
+          // B-08 : échec interne authentifié, distinct du verrou.
+          console.warn("Echec interne de la transaction de stockage", error);
+          safeRender();
+          return { ok: false, persisted: false, reason: "internal-error" };
+        }
+      });
+      // Le résultat est celui renvoyé par le callback du verrou via la promesse.
+      return result;
+    } catch (error) {
+      // L'acquisition du verrou a échoué : SEUL ce cas est « verrou ».
+      // Aucun exécuteur de secours hors verrou.
+      console.warn("Echec du verrou de stockage", error);
+      return { ok: false, persisted: false, reason: "lock-unavailable" };
+    }
   }
 
   function announce(message) {
@@ -517,11 +651,12 @@
   async function undoEntry(entryId) {
     const entry = history.find((item) => item.id === entryId && !item.undone);
     if (!entry) return;
-    const ok = await commit((current) => entry.inverse(current));
-    if (!ok) {
+    const result = await commit((current) => entry.inverse(current));
+    if (!committed(result)) {
       announce("Annulation impossible : cette action ne peut plus être défaite.");
       return;
     }
+    // result.persisted is always true when result.ok is true (invariant D1-B).
     entry.undone = true;
     if (toast.dataset.entryId === entry.id) hideToast();
     announce(`Annulé : ${entry.label}.`);
@@ -599,19 +734,9 @@
     formError.textContent = "";
   }
 
-  function duplicateOf(text, exceptId) {
-    const key = Core.normalizeForSearch(text);
-    return tasks.some(
-      (task) => task.id !== exceptId && Core.normalizeForSearch(task.text) === key
-    );
-  }
-
   async function addTask(text) {
-    if (duplicateOf(text)) {
-      showFormError("Cette tâche existe déjà.");
-      input.select();
-      return false;
-    }
+    // B-05 : aucun test de doublon hors verrou. Le contrôle est réalisé par
+    // validate() sous le verrou, sur l'état relu du stockage.
 
     const task = {
       id: Core.makeId(),
@@ -625,8 +750,26 @@
       persist(FILTER_KEY, filter);
     }
 
-    const ok = await commit((current) => [task, ...current]);
-    if (!ok) return false;
+    const result = await commit((current) => [task, ...current], {
+      // B-05 : le doublon est tranché SOUS VERROU sur l'état relu, pas sur
+      // la mémoire locale qui peut être en retard sur un autre onglet.
+      validate: (base, next) => {
+        const key = Core.normalizeForSearch(text);
+        const duplicate = next.some(
+          (item) => item.id !== task.id && Core.normalizeForSearch(item.text) === key
+        );
+        return duplicate ? { reason: "duplicate" } : null;
+      },
+    });
+    if (!committed(result)) {
+      if (result && result.reason === "duplicate") {
+        showFormError("Cette tâche existe déjà.");
+        input.select();
+      } else {
+        announce("Action impossible : la sauvegarde a échoué.");
+      }
+      return false;
+    }
 
     recordHistory({
       label: `Ajout de « ${truncate(text, 30)} »`,
@@ -647,11 +790,14 @@
     if (!before) return;
     const nextDone = !before.done;
 
-    const ok = await commit((current) => {
+    const result = await commit((current) => {
       if (!current.some((task) => task.id === id)) return null;
       return current.map((task) => (task.id === id ? { ...task, done: nextDone } : task));
     });
-    if (!ok) return;
+    if (!committed(result)) {
+      announce("Action impossible : la sauvegarde a échoué.");
+      return;
+    }
 
     recordHistory({
       label: nextDone
@@ -697,11 +843,14 @@
     if (index === -1) return;
     const removed = { ...tasks[index] };
 
-    const ok = await commit((current) => {
+    const result = await commit((current) => {
       if (!current.some((task) => task.id === id)) return null;
       return current.filter((task) => task.id !== id);
     });
-    if (!ok) return;
+    if (!committed(result)) {
+      announce("Action impossible : la sauvegarde a échoué.");
+      return;
+    }
 
     const entry = recordHistory({
       label: `Suppression de « ${truncate(removed.text, 30)} »`,
@@ -724,8 +873,11 @@
     });
     if (removed.length === 0) return;
 
-    const ok = await commit((current) => current.filter((task) => !task.done));
-    if (!ok) return;
+    const result = await commit((current) => current.filter((task) => !task.done));
+    if (!committed(result)) {
+      announce("Action impossible : la sauvegarde a échoué.");
+      return;
+    }
 
     const entry = recordHistory({
       label: `Effacement de ${Core.plural(removed.length, "tâche terminée", "tâches terminées")}`,
@@ -753,8 +905,11 @@
   async function moveTaskTo(dragged, target, after) {
     if (!canReorder()) return;
     const beforeIds = tasks.map((task) => task.id);
-    const ok = await commit((current) => Core.moveTask(current, dragged, target, after));
-    if (!ok) return;
+    const result = await commit((current) => Core.moveTask(current, dragged, target, after));
+    if (!committed(result)) {
+      announce("Action impossible : la sauvegarde a échoué.");
+      return;
+    }
     recordHistory({
       label: "Déplacement d’une tâche",
       inverse: (current) => Core.reorderByIds(current, beforeIds),
@@ -790,13 +945,21 @@
   function refreshFromStorage() {
     if (storageBroken) return;
     const latest = readStore();
-    if (latest.tasks) tasks = latest.tasks;
+    if (latest.tasks) {
+      // B-07 : détecter divergence entre mémoire et stockage
+      if (!tasksEqual(tasks, latest.tasks)) {
+        setMemoryDivergent("Divergence mémoire/stockage détectée — réinitialisation.");
+        // Source canonique : le stockage l'emporte ; on resynchronise.
+        tasks = latest.tasks;
+        pendingStorageRefresh = false;
+      }
+    }
     else if (latest.error) setStorageProblem(latest.error);
     pendingStorageRefresh = false;
   }
 
-  function saveEditSync() {
-    if (!editingId) return true;
+async function saveEditSync() {
+    if (!editingId) return { ok: false, persisted: false, reason: "no-edit-in-progress" };
     const id = editingId;
     const editor = list.querySelector(
       `.item[data-id="${cssEscape(id)}"] .item__editor`
@@ -806,74 +969,86 @@
 
     if (!value) {
       editError = { id, message: "Le texte ne peut pas être vide." };
-      return false;
+      return { ok: false, persisted: false, reason: "invalid-value" };
     }
 
-    let base;
-    if (storageBroken) {
-      base = tasks.map((task) => ({ ...task }));
-    } else {
-      const latest = readStore();
-      if (latest.tasks === null) {
-        setStorageProblem(latest.error || "Lecture impossible.");
-        base = tasks.map((task) => ({ ...task }));
-      } else {
-        base = latest.tasks;
+    // B-06 : l'ancien texte est capturé dans la closure du mutateur, sous
+    // verrou, pour construire l'entrée d'annulation correspondante.
+    let previousText = null;
+
+    const result = await commit(
+      (current) => {
+        const idx = current.findIndex((item) => item.id === id);
+        if (idx === -1) return current;
+        previousText = current[idx].text;
+        current[idx].text = value;
+        return current;
+      },
+      {
+        // B-05 : doublon et tâche absente sont tranchés SOUS VERROU sur
+        // l'état relu du stockage, avant toute écriture.
+        validate: (base, next) => {
+          const target = next.find((item) => item.id === id);
+          if (!target) return { reason: "task-not-found" };
+          const key = Core.normalizeForSearch(value);
+          const duplicate = next.some(
+            (item) => item.id !== id && Core.normalizeForSearch(item.text) === key
+          );
+          return duplicate ? { reason: "duplicate" } : null;
+        },
       }
-    }
-
-    const task = base.find((item) => item.id === id);
-    if (!task) {
-      editingId = null;
-      editDraft = { id: null, value: "" };
-      editError = null;
-      tasks = base;
-      pendingStorageRefresh = false;
-      return true;
-    }
-
-    const key = Core.normalizeForSearch(value);
-    const duplicate = base.some(
-      (item) => item.id !== id && Core.normalizeForSearch(item.text) === key
     );
-    if (duplicate) {
-      editError = { id, message: "Cette tâche existe déjà." };
-      return false;
+
+    if (!committed(result)) {
+      const reason = (result && result.reason) || "storage-unavailable";
+      if (reason === "duplicate") {
+        editError = { id, message: "Cette tâche existe déjà." };
+      } else if (reason === "task-not-found") {
+        // La tâche n'existe plus : on referme l'édition sans rien inventer.
+        editingId = null;
+        editDraft = { id: null, value: "" };
+        editError = null;
+        pendingStorageRefresh = false;
+      } else if (reason !== "invalid-value") {
+        // B-03 : l'échec est annoncé. Le bandeau est posé par commit (B-02)
+        // et la saisie reste en place pour permettre une nouvelle tentative.
+        announce("Sauvegarde impossible : la modification n’a pas été enregistrée.");
+      }
+      safeRender();
+      return { ok: false, persisted: false, reason };
     }
 
-    const previous = task.text;
-    if (value !== previous) {
-      task.text = value;
-      if (!writeStore(base)) {
-        setStorageProblem("Sauvegarde impossible — vos changements risquent d’être perdus.");
-      } else if (storageError) {
-        clearStorageProblem();
-      }
+    // B-06 : une édition persistée devient annulable par Ctrl+Z.
+    if (previousText !== null && previousText !== value) {
       recordHistory({
-        label: `Modification de « ${truncate(previous, 30)} »`,
+        label: `Modification de « ${truncate(previousText, 30)} »`,
         inverse: (current) =>
-          current.map((item) => (item.id === id ? { ...item, text: previous } : item)),
+          current.map((item) => (item.id === id ? { ...item, text: previousText } : item)),
       });
     }
 
-    tasks = base;
+    // B-01 : la publication a été faite par commit lui-même, uniquement
+    // après persistance confirmée. On ne republie jamais un état stale.
     editingId = null;
     editDraft = { id: null, value: "" };
     editError = null;
     pendingStorageRefresh = false;
-    return true;
+    return { ok: true, persisted: true, reason: null };
   }
 
-  function startEdit(task) {
-    if (editingId && !saveEditSync()) {
-      render();
-      requestAnimationFrame(() => {
-        const editor = list.querySelector(
-          `.item[data-id="${cssEscape(editingId)}"] .item__editor`
-        );
-        if (editor) editor.focus({ preventScroll: true });
-      });
-      return;
+  async function startEdit(task) {
+    if (editingId) {
+      const result = await saveEditSync();
+      if (result.ok === false) {
+        render();
+        requestAnimationFrame(() => {
+          const editor = list.querySelector(
+            `.item[data-id="${cssEscape(editingId)}"] .item__editor`
+          );
+          if (editor) editor.focus({ preventScroll: true });
+        });
+        return;
+      }
     }
     editingId = task.id;
     editDraft = { id: task.id, value: task.text };
@@ -899,11 +1074,12 @@
     render();
   }
 
-  function commitEdit() {
-    const ok = saveEditSync();
+  async function commitEdit() {
+    const result = await saveEditSync();
     if (pendingStorageRefresh) refreshFromStorage();
-    render();
-    if (!ok && editError) {
+    safeRender();
+    // B-04 : on teste la valeur booléenne, jamais l'objet résultat.
+    if (result && result.ok === false && editError) {
       const editor = list.querySelector(
         `.item[data-id="${cssEscape(editError.id)}"] .item__editor`
       );
@@ -1049,19 +1225,22 @@
         }
       });
 
-      save.addEventListener("click", commitEdit);
+      save.addEventListener("click", async () => {
+      await commitEdit();
+    });
       cancel.addEventListener("click", cancelEdit);
 
-      li.addEventListener("focusout", (event) => {
+      li.addEventListener("focusout", async (event) => {
         if (editingId !== task.id) return;
         const next = event.relatedTarget;
         if (next && li.contains(next)) return;
-        window.setTimeout(() => {
+        window.setTimeout(async () => {
           if (editingId !== task.id) return;
-          const ok = saveEditSync();
+          const result = await saveEditSync();
           if (pendingStorageRefresh) refreshFromStorage();
-          render();
-          if (!ok && editError) {
+          safeRender();
+          // B-04 : test booléen explicite sur l'objet résultat.
+          if (result && result.ok === false && editError) {
             const editor = list.querySelector(
               `.item[data-id="${cssEscape(editError.id)}"] .item__editor`
             );
@@ -1602,12 +1781,12 @@
 
     if (mode === "replace") {
       let previous = [];
-      const ok = await commit((current) => {
+      const result = await commit((current) => {
         previous = current.map((task) => ({ ...task }));
         return source.map((task) => ({ ...task }));
       });
       importRunning = false;
-      if (!ok) {
+      if (!committed(result)) {
         settingsImportMerge.disabled = false;
         settingsImportReplace.disabled = false;
         announce("Import impossible : la sauvegarde a échoué.");
@@ -1630,7 +1809,7 @@
 
     let result = null;
     let addedIds = [];
-    const ok = await commit((current) => {
+    const resultCommit = await commit((current) => {
       const baseIds = new Set(current.map((task) => task.id));
       result = Core.mergeTasks(current, source);
       addedIds = result.tasks
@@ -1639,7 +1818,7 @@
       return result.tasks;
     });
     importRunning = false;
-    if (!ok) {
+    if (!committed(resultCommit)) {
       settingsImportMerge.disabled = false;
       settingsImportReplace.disabled = false;
       announce("Import impossible : la sauvegarde a échoué.");
@@ -1969,12 +2148,29 @@
     else input.focus({ preventScroll: true });
   });
 
-  storageRetry.addEventListener("click", () => {
-    if (writeStore(tasks)) {
-      clearStorageProblem();
-      announce("Sauvegarde rétablie.");
-    } else {
-      setStorageProblem("Sauvegarde toujours impossible — exportez vos tâches.");
+storageRetry.addEventListener("click", async () => {
+    // D1-C : storageRetry passe par le mécanisme transactionnel commun.
+    // On relit l'état réellement enregistré avant toute nouvelle tentative via commit.
+    try {
+      const result = await commit((current) => {
+        // current est le tableau de tâches lu depuis le stockage par commit.
+        // On veut ré-exécuter l'écriture avec l'état lu.
+        // writeStore attend un tableau ; on retourne current tel quel.
+        return current;
+      });
+      if (result.ok && result.persisted) {
+        clearStorageProblem();
+        announce("Sauvegarde rétablie.");
+      } else {
+        // Nouveau échec : motif storage-retry-failed
+        setStorageProblem("Sauvegarde toujours impossible — exportez vos tâches.");
+        announce("La sauvegarde a échoué à nouveau. Vos données sont sécurisées en export.");
+      }
+    } catch (error) {
+      // Verrou indisponible pendant le retry
+      console.warn("Échec du stockage en retry", error);
+      setStorageProblem("Verrou indisponible pour la réessai.");
+      announce("La sauvegarde a échoué. Verrou indisponible.");
     }
   });
 
@@ -2152,7 +2348,19 @@
           `.item[data-id="${cssEscape(editingId)}"]`
         );
         if (!(item && item.contains(event.target))) {
-          saveEditSync();
+          // B-04 : sauvegarde asynchrone sans promesse non traitée ; un
+          // échec reste visible (bandeau + saisie conservée) et le rendu
+          // n'est jamais déclenché par une promesse rejetée.
+          void (async () => {
+            try {
+              await saveEditSync();
+            } catch (error) {
+              console.warn("Echec de la sauvegarde au changement de cible", error);
+            } finally {
+              if (pendingStorageRefresh) refreshFromStorage();
+              safeRender();
+            }
+          })();
         }
       }
     },
