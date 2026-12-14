@@ -271,6 +271,7 @@ body {
 
 .app {
   width: 100%;
+  min-width: 0;
   max-width: 720px;
   background: var(--card);
   border: 1px solid var(--line);
@@ -1384,6 +1385,7 @@ body {
   top: 0;
   z-index: 10;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -1556,6 +1558,7 @@ body {
 }
 
 .settings__group {
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
@@ -1637,6 +1640,8 @@ body {
 
 .segmented {
   display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
   gap: 3px;
   padding: 3px;
   background: var(--surface-2);
@@ -2180,8 +2185,9 @@ body {
   }
 
   .dialog__header {
+    gap: 8px;
     margin: -20px -20px 8px;
-    padding: 14px 20px;
+    padding: 14px 16px;
   }
 
   .dialog__actions {
