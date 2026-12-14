@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * D1 — 18 scénarios d'exécution (S01…S18) exécutant le VRAI app.js dans le
+ * D1 — 20 scénarios d'exécution (S01…S20) exécutant le VRAI app.js dans le
  * harness VM (`tests/harness/`).
  *
  * Chaque scénario expose : précondition / action / attendu / obtenu / statut.
@@ -790,5 +790,101 @@ scenario(
       arraysEqual(list1, list2);
 
     return { ok, actual, reason: ok ? "" : "mémoire publiée ≠ stockage (B-01)" };
+  }
+);
+
+// ---------------------------------------------------------------------------
+// S19 — La réconciliation compare le contenu, pas seulement le nombre d'objets
+// ---------------------------------------------------------------------------
+scenario(
+  "S19",
+  "Une modification externe à cardinalité égale est réconciliée après édition",
+  {
+    precondition:
+      "« Alpha » est en édition ; un autre onglet modifie son texte et son état sans changer le nombre de tâches.",
+    action: "Annuler l'édition locale pour déclencher la relecture du stockage.",
+    expected:
+      "La liste affiche « Alpha externe » terminée, le stockage et l'interface concordent, et la divergence est signalée.",
+  },
+  async () => {
+    const app = await bootWith([makeTask("Alpha")]);
+    await startEdit(app, "Alpha");
+
+    const external = [makeTask("Alpha externe", true, "id-Alpha")];
+    app.externalWrite(STORAGE_KEY, JSON.stringify(external));
+    app.click(".item__edit-cancel");
+    await app.tick(100);
+
+    const stored = app.storageTasks();
+    const shown = app.itemTexts();
+    const done = app.itemElements().some((element) => element.classList.contains("is-done"));
+    const banner = app.banner();
+    const actual =
+      `stockage=${JSON.stringify(stored.map((task) => `${task.text}:${task.done}`))} ; ` +
+      `liste=${JSON.stringify(shown)} ; terminée=${done} ; bandeau=${banner.visible}`;
+    const ok =
+      stored.length === 1 &&
+      stored[0].text === "Alpha externe" &&
+      stored[0].done === true &&
+      shown.length === 1 &&
+      shown[0] === "Alpha externe" &&
+      done &&
+      banner.visible;
+
+    return { ok, actual, reason: ok ? "" : "la divergence à cardinalité égale n'a pas été détectée" };
+  }
+);
+
+// ---------------------------------------------------------------------------
+// S20 — Une édition échouée ne publie jamais son brouillon dans tasks
+// ---------------------------------------------------------------------------
+scenario(
+  "S20",
+  "Après divergence et échec d'écriture, l'édition reste un brouillon non publié",
+  {
+    precondition:
+      "« Alpha » est en édition ; le stockage externe ajoute « Beta » sans événement local ; l'écriture va échouer.",
+    action:
+      "Tenter d'enregistrer « Alpha non persistée », puis annuler l'édition et comparer l'interface au stockage.",
+    expected:
+      "Après l'échec puis l'annulation sans refresh externe, l'interface montre uniquement Alpha et Beta tels qu'ils sont persistés, jamais le brouillon.",
+  },
+  async () => {
+    const app = await bootWith([makeTask("Alpha")]);
+    await startEdit(app, "Alpha");
+
+    const external = [...app.storageTasks(), makeTask("Beta", false, "id-Beta")];
+    // Ne pas émettre storage : on teste l'écart détecté par commit() pendant
+    // la relecture, sans qu'un refresh asynchrone puisse masquer une fuite.
+    app.externalWrite(STORAGE_KEY, JSON.stringify(external), { dispatch: false });
+    await typeInEditor(app, "Alpha non persistée");
+    app.setFailWrites(true);
+
+    const editor = app.query(".item__editor");
+    app.fire(editor, "keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await app.tick(150);
+
+    const draftAfterFailure = app.query(".item__editor");
+    const draftPreserved = Boolean(
+      draftAfterFailure && draftAfterFailure.value === "Alpha non persistée"
+    );
+    if (draftAfterFailure) {
+      app.fire(draftAfterFailure, "keydown", { key: "Escape", bubbles: true, cancelable: true });
+    }
+    await app.tick(100);
+
+    const storedTexts = app.storageTasks().map((task) => task.text).sort();
+    const shownTexts = app.itemTexts().sort();
+    const banner = app.banner();
+    const actual =
+      `brouillon conservé=${draftPreserved} ; stockage=${JSON.stringify(storedTexts)} ; ` +
+      `liste après annulation=${JSON.stringify(shownTexts)} ; bandeau=${banner.visible}`;
+    const ok =
+      draftPreserved &&
+      JSON.stringify(storedTexts) === JSON.stringify(["Alpha", "Beta"]) &&
+      JSON.stringify(shownTexts) === JSON.stringify(["Alpha", "Beta"]) &&
+      banner.visible;
+
+    return { ok, actual, reason: ok ? "" : "un état non persisté a été publié après l'échec d'écriture" };
   }
 );

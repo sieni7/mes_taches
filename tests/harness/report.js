@@ -59,7 +59,9 @@ function printReport() {
   const output = [];
   output.push("");
   output.push(line);
-  output.push("RAPPORT D1 — scénarios S01…S18 (précondition / action / attendu / obtenu / statut)");
+  output.push(
+    `RAPPORT D1 — ${records.length} scénarios (précondition / action / attendu / obtenu / statut)`
+  );
   output.push(line);
 
   for (const record of records) {

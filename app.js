@@ -252,6 +252,21 @@
     storageBanner.hidden = true;
   }
 
+  function tasksEqual(left, right) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    return left.every((task, index) => {
+      const other = right[index];
+      return (
+        task.id === other.id &&
+        task.text === other.text &&
+        task.done === other.done &&
+        task.createdAt === other.createdAt
+      );
+    });
+  }
+
   function setMemoryDivergent(message) {
     memoryDivergent = true;
     storageError = message;
@@ -297,25 +312,29 @@
           // 3. B-07 : on repart d'un état neutre ; la détection suivante
           //    remet le drapeau à true seulement si une divergence existe.
           memoryDivergent = false;
-          const memoryKey = Core.normalizeTasks(tasks).join("\u0000");
-          const storageKey = Core.normalizeTasks(base).join("\u0000");
-          if (memoryKey !== storageKey) {
+          if (!tasksEqual(tasks, base)) {
             setMemoryDivergent("Divergence mémoire/stockage détectée en transaction.");
-            // Source canonique : le stockage l'emporte ; on resynchronise.
-            tasks = base;
           }
+          // Le mutateur travaille sur des copies. L'état canonique relu et
+          // l'état publié ne changent pas tant que l'écriture n'a pas réussi.
+          const working = base.map((task) => ({ ...task }));
+          const publishBaseIfDivergent = () => {
+            if (memoryDivergent) tasks = base;
+          };
 
           // 4. Appliquer le mutateur sur cet Etat relu.
           let next;
           try {
-            next = mutator(base);
+            next = mutator(working);
           } catch (error) {
             // B-08 : un mutateur qui échoue n'est pas un problème de verrou.
             console.warn("Echec du mutateur de la transaction", error);
+            publishBaseIfDivergent();
             safeRender();
             return { ok: false, persisted: false, reason: "mutator-failed" };
           }
           if (!Array.isArray(next)) {
+            publishBaseIfDivergent();
             safeRender();
             return { ok: false, persisted: false, reason: "invalid-mutator" };
           }
@@ -327,10 +346,12 @@
               verdict = validate(base, next);
             } catch (error) {
               console.warn("Echec de la validation de la transaction", error);
+              publishBaseIfDivergent();
               safeRender();
               return { ok: false, persisted: false, reason: "validation-failed" };
             }
             if (verdict) {
+              publishBaseIfDivergent();
               safeRender();
               return {
                 ok: false,
@@ -345,6 +366,8 @@
           if (!writeResult.ok || !writeResult.persisted) {
             // B-02 : un échec d'écriture POSE le bandeau, il ne l'efface pas.
             if (!memoryDivergent) setStorageProblem(saveFailedMessage());
+            // En cas de divergence, ne publier que l'état déjà persisté.
+            publishBaseIfDivergent();
             safeRender();
             return {
               ok: false,
@@ -924,9 +947,7 @@
     const latest = readStore();
     if (latest.tasks) {
       // B-07 : détecter divergence entre mémoire et stockage
-      const memoryKey = Core.normalizeTasks(tasks).join(",");
-      const storageKey = Core.normalizeTasks(latest.tasks).join(",");
-      if (memoryKey !== storageKey) {
+      if (!tasksEqual(tasks, latest.tasks)) {
         setMemoryDivergent("Divergence mémoire/stockage détectée — réinitialisation.");
         // Source canonique : le stockage l'emporte ; on resynchronise.
         tasks = latest.tasks;
