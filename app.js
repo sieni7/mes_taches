@@ -1920,7 +1920,7 @@
       const message = "Export impossible : le stockage n'est pas lisible.";
       setStorageProblem(message);
       announce(message);
-      return;
+      return false;
     }
     const exportingRaw = stored.tasks === null && typeof raw === "string" && raw.length > 0;
     const payload = {
@@ -1942,6 +1942,7 @@
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     announce(exportingRaw ? "Export brut des tâches téléchargé." : "Export des tâches téléchargé.");
+    return true;
   }
 
   function readFileText(file) {
@@ -2401,8 +2402,12 @@
   });
 
   settingsExport.addEventListener("click", () => {
-    exportTasks();
-    setSettingsStatus("Export des tâches téléchargé.");
+    const exported = exportTasks();
+    setSettingsStatus(
+      exported
+        ? "Export des tâches téléchargé."
+        : "Export impossible : le stockage n'est pas lisible."
+    );
   });
   settingsShortcuts.addEventListener("click", () => openShortcuts(settingsShortcuts));
   settingsReset.addEventListener("click", showResetConfirm);

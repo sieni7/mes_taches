@@ -100,3 +100,44 @@ test("l’export proposé sur un état suspect contient le brut exact", async ()
   assert.equal(blobs.length, 1);
   assert.equal(await blobs[0].text(), raw);
 });
+
+test("#settings-export n’annonce pas de succès si le stockage est illisible", async () => {
+  const storage = createStorage();
+  storage.state.failReads = true;
+  const app = createApp({ storage });
+  await app.tick(30);
+
+  let blobCreations = 0;
+  app.context.Blob = class CountedBlob {
+    constructor() {
+      blobCreations += 1;
+    }
+  };
+  let downloadClicks = 0;
+  const createElement = app.document.createElement.bind(app.document);
+  app.document.createElement = (tagName) => {
+    const element = createElement(tagName);
+    if (String(tagName).toLowerCase() === "a") {
+      const click = element.click.bind(element);
+      element.click = (...args) => {
+        downloadClicks += 1;
+        return click(...args);
+      };
+    }
+    return element;
+  };
+  const blobUrlsBefore = app.blobRegistry.size;
+
+  app.click("#settings-open");
+  app.click("#settings-export");
+  await app.tick(30);
+
+  const message = "Export impossible : le stockage n'est pas lisible.";
+  assert.equal(blobCreations, 0, "aucun Blob ne doit être créé");
+  assert.equal(downloadClicks, 0, "aucun téléchargement ne doit être déclenché");
+  assert.equal(app.blobRegistry.size, blobUrlsBefore, "aucune URL de fichier ne doit être créée");
+  assert.equal(app.byId("settings-status").textContent, message);
+  assert.equal(app.banner().message, message);
+  assert.equal(app.live(), message, "le message d’échec doit être annoncé");
+  assert.doesNotMatch(app.byId("settings-status").textContent, /Export des tâches téléchargé\./);
+});
