@@ -1916,6 +1916,12 @@
   function exportTasks() {
     const stored = readStore();
     const raw = stored.raw;
+    if (stored.tasks === null && raw === null) {
+      const message = "Export impossible : le stockage n'est pas lisible.";
+      setStorageProblem(message);
+      announce(message);
+      return;
+    }
     const exportingRaw = stored.tasks === null && typeof raw === "string" && raw.length > 0;
     const payload = {
       version: 1,

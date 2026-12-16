@@ -75,6 +75,22 @@ test("un doublon d’identifiant reçu par storage ne remplace pas la vue ni le 
   assert.match(app.banner().message, /suspectes|illisibles/i);
 });
 
+test("l’export est bloqué lorsque localStorage ne peut pas être lu", async () => {
+  const storage = createStorage();
+  storage.state.failReads = true;
+  const app = createApp({ storage });
+  await app.tick(30);
+  const blobsBefore = app.blobRegistry.size;
+
+  app.click("#storage-export");
+  await app.tick(30);
+
+  const message = "Export impossible : le stockage n'est pas lisible.";
+  assert.equal(app.blobRegistry.size, blobsBefore, "aucun fichier ne doit être créé");
+  assert.equal(app.banner().message, message, "le bandeau doit expliquer le blocage");
+  assert.equal(app.live(), message, "l’échec doit être annoncé, jamais un succès");
+});
+
 test("l’export proposé sur un état suspect contient le brut exact", async () => {
   const raw = JSON.stringify([{ ...task(), extra: { untouched: true } }]);
   const { app } = await bootRaw(raw);
