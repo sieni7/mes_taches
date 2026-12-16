@@ -54,6 +54,42 @@
     return tasks;
   }
 
+  function inspectStoredTasks(input) {
+    if (!Array.isArray(input)) {
+      return { ok: false, reason: "structure", index: -1 };
+    }
+
+    const seen = new Set();
+    const allowed = new Set(["id", "text", "done", "createdAt"]);
+    for (let index = 0; index < input.length; index += 1) {
+      const raw = input[index];
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return { ok: false, reason: "entry", index };
+      }
+      if (Object.keys(raw).some((key) => !allowed.has(key))) {
+        return { ok: false, reason: "unknown-field", index };
+      }
+      if (typeof raw.id !== "string" || !raw.id) {
+        return { ok: false, reason: "id", index };
+      }
+      if (seen.has(raw.id)) {
+        return { ok: false, reason: "duplicate-id", index };
+      }
+      if (typeof raw.text !== "string" || !raw.text.trim() || raw.text !== raw.text.trim()) {
+        return { ok: false, reason: "text", index };
+      }
+      if (typeof raw.done !== "boolean") {
+        return { ok: false, reason: "done", index };
+      }
+      if (typeof raw.createdAt !== "number" || !Number.isFinite(raw.createdAt) || raw.createdAt <= 0) {
+        return { ok: false, reason: "createdAt", index };
+      }
+      seen.add(raw.id);
+    }
+
+    return { ok: true, reason: null, index: -1 };
+  }
+
   function plural(count, singular, pluralForm) {
     const value = Number(count) || 0;
     const word = value > 1 ? pluralForm || singular + "s" : singular;
@@ -254,6 +290,7 @@
     makeId,
     normalizeForSearch,
     normalizeTasks,
+    inspectStoredTasks,
     plural,
     formatDate,
     matchesQuery,

@@ -276,24 +276,37 @@
     } catch {
       return {
         tasks: null,
+        raw: null,
         error: "Impossible de lire les tâches enregistrées.",
         reason: REASONS.STORAGE_UNAVAILABLE,
       };
     }
-    if (!raw) return { tasks: [], error: "", reason: null };
+    if (!raw) return { tasks: [], raw: raw || "", error: "", reason: null };
     try {
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) {
         return {
           tasks: null,
+          raw,
           error: "Données enregistrées illisibles — structure inattendue.",
           reason: REASONS.INVALID_STATE,
         };
       }
-      return { tasks: Core.normalizeTasks(parsed), error: "", reason: null };
+      const inspection = Core.inspectStoredTasks(parsed);
+      if (!inspection.ok) {
+        return {
+          tasks: null,
+          raw,
+          error: "Données enregistrées suspectes — aucune modification n’a été appliquée. Exportez le brut pour le récupérer.",
+          reason: REASONS.INVALID_STATE,
+          detail: inspection,
+        };
+      }
+      return { tasks: parsed.map((task) => ({ ...task })), raw, error: "", reason: null };
     } catch {
       return {
         tasks: null,
+        raw,
         error: "Données enregistrées illisibles — contenu JSON invalide.",
         reason: REASONS.INVALID_STATE,
       };
@@ -1901,24 +1914,28 @@
   }
 
   function exportTasks() {
+    const stored = readStore();
+    const raw = stored.raw;
+    const exportingRaw = stored.tasks === null && typeof raw === "string" && raw.length > 0;
     const payload = {
       version: 1,
       exportedAt: new Date().toISOString(),
-      tasks,
+      tasks: exportingRaw ? undefined : tasks,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    const content = exportingRaw ? raw : JSON.stringify(payload, null, 2);
+    const blob = new Blob([content], {
       type: "application/json",
     });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     const date = new Date().toISOString().slice(0, 10);
     link.href = url;
-    link.download = `taches-${date}.json`;
+    link.download = exportingRaw ? `taches-brut-${date}.json` : `taches-${date}.json`;
     document.body.append(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    announce("Export des tâches téléchargé.");
+    announce(exportingRaw ? "Export brut des tâches téléchargé." : "Export des tâches téléchargé.");
   }
 
   function readFileText(file) {
@@ -2780,12 +2797,16 @@
       pendingStorageRefresh = true;
       return;
     }
-    try {
-      tasks = event.newValue ? Core.normalizeTasks(JSON.parse(event.newValue)) : [];
-      render();
-    } catch {
-      setStorageProblem("Les données d’un autre onglet sont illisibles.");
+    const latest = readStore();
+    if (latest.tasks === null) {
+      setStorageProblem(
+        latest.error || "Les données d’un autre onglet sont illisibles — aucune modification n’a été appliquée."
+      );
+      announce("Données externes suspectes : aucune modification appliquée.");
+      return;
     }
+    tasks = latest.tasks;
+    render();
   });
 
   // --- Démarrage -------------------------------------------------------
