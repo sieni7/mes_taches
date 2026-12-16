@@ -689,12 +689,12 @@ scenario(
 // ---------------------------------------------------------------------------
 scenario(
   "S16",
-  "Récupération : le bandeau apparaît à l'échec et disparaît après « Réessayer »",
+  "Resynchronisation : le bandeau apparaît à l'échec et disparaît après « Resynchroniser »",
   {
     precondition: "Une tâche « Alpha » existe ; l'écriture échoue.",
-    action: "Bascule en échec, puis rétablir l'écriture et cliquer sur « Réessayer ».",
+    action: "Bascule en échec, puis rétablir l'écriture et cliquer sur « Resynchroniser ».",
     expected:
-      "Bandeau visible pendant l'échec, masqué après la réessai, et « Sauvegarde rétablie. » annoncé.",
+      "Bandeau visible pendant l'échec, masqué après la resynchronisation, et « Resynchronisation réussie. » annoncée.",
   },
   async () => {
     const app = await bootWith([makeTask("Alpha")]);
@@ -711,10 +711,10 @@ scenario(
 
     const actual =
       `pendant l'échec bandeau=${during.visible} ("${during.message}") ; ` +
-      `après Réessayer bandeau=${after.visible} ; annonce="${live}"`;
+      `après Resynchroniser bandeau=${after.visible} ; annonce="${live}"`;
 
-    const ok = during.visible && !after.visible && /Sauvegarde rétablie/.test(live);
-    return { ok, actual, reason: ok ? "" : "bandeau absent à l'échec ou réessai non annoncé" };
+    const ok = during.visible && !after.visible && /Resynchronisation réussie/.test(live);
+    return { ok, actual, reason: ok ? "" : "bandeau absent à l'échec ou resynchronisation non annoncée" };
   }
 );
 

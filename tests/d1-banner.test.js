@@ -184,7 +184,7 @@ scenario(
   "BL-04-N2 — nouvel essai échoué : bandeau conservé et mis à jour, aucun succès annoncé",
   {
     precondition: "« Alpha » existe ; l'écriture échoue et le bandeau est visible.",
-    action: "Cliquer sur « Réessayer » alors que l'écriture échoue encore.",
+    action: "Cliquer sur « Resynchroniser » alors que l'écriture échoue encore.",
     expected:
       "Le bandeau reste visible avec un message d'échec mis à jour, la donnée persistée est inchangée, et aucun succès n'est annoncé.",
   },
@@ -231,9 +231,9 @@ scenario(
   "BL-04-N2 — nouvel essai réussi : bandeau retiré seulement après persistance confirmée",
   {
     precondition: "« Alpha » existe ; l'écriture échoue et le bandeau est visible.",
-    action: "Rétablir l'écriture puis cliquer sur « Réessayer ».",
+    action: "Rétablir l'écriture puis cliquer sur « Resynchroniser ».",
     expected:
-      "La persistance est confirmée, le bandeau disparaît, « Sauvegarde rétablie. » est annoncé et l'état publié est cohérent avec le stockage.",
+      "La persistance est confirmée, le bandeau disparaît, « Resynchronisation réussie. » est annoncé et l'état publié est cohérent avec le stockage.",
   },
   async () => {
     const app = await bootWith([makeTask("Alpha")]);
@@ -259,7 +259,7 @@ scenario(
     const ok =
       first.visible &&
       !after.visible &&
-      /Sauvegarde rétablie/.test(live) &&
+      /Resynchronisation réussie/.test(live) &&
       app.writeCount() - before >= 1 &&
       stored.length === 1 &&
       shown.length === 1;

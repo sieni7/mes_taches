@@ -2449,9 +2449,9 @@
     else input.focus({ preventScroll: true });
   });
 
-storageRetry.addEventListener("click", async () => {
-    // D1-C : storageRetry passe par le mécanisme transactionnel commun.
-    // On relit l'état réellement enregistré avant toute nouvelle tentative via commit.
+  storageRetry.addEventListener("click", async () => {
+    // R3 : ce bouton resynchronise l'application avec l'état réellement enregistré.
+    // Il ne rejoue jamais la mutation qui a échoué.
     try {
       const result = await commit((current) => {
         // current est le tableau de tâches lu depuis le stockage par commit.
@@ -2461,7 +2461,7 @@ storageRetry.addEventListener("click", async () => {
       });
       if (result.ok && result.persisted) {
         clearStorageProblem();
-        announce("Sauvegarde rétablie.");
+        announce("Resynchronisation réussie.");
       } else {
         // Nouveau échec : motif storage-retry-failed
         setStorageProblem("Sauvegarde toujours impossible — exportez vos tâches.");
