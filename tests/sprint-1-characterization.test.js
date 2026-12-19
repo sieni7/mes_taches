@@ -2,7 +2,6 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Core = require("../core.js");
 const { createApp, createStorage } = require("./harness/env.js");
 
 // Tests de caractérisation Sprint 1.
@@ -72,14 +71,52 @@ test("S1-F02 — une copie brute invalide est exportée uniquement comme récup�
   assert.match(payload.warning, /non validée|non directement réimportable/i);
 });
 
-test("S1-CAR-F03 — la normalisation actuelle convertit la chaîne false en true", () => {
+test("S1-F03 — l'aperçu expose les entrées rejetées et les conversions avant confirmation", async () => {
+  const storage = createStorage();
+  const app = createApp({ storage });
+  await app.tick(20);
+
   const source = [
-    { ...validTask("Alpha"), done: "false" },
+    validTask("Alpha"),
+    { ...validTask("Faux"), done: "false" },
     { id: "invalid", text: 42, done: false, createdAt: 1767225600000 },
+    { text: "  Beta  ", done: false, createdAt: 1767225600000 },
   ];
+  const file = app.makeFile(JSON.stringify({ version: 1, tasks: source }), "mix.json");
+  const input = app.byId("settings-import-file");
+  input.files = [file];
+  app.fire(input, "change", { bubbles: true });
+  await app.tick(60);
 
-  const normalized = Core.normalizeTasks(source);
+  const summary = app.byId("settings-import-summary").textContent;
+  assert.match(summary, /4 source/);
+  assert.match(summary, /2 acceptée/);
+  assert.match(summary, /2 rejetée/);
+  assert.match(summary, /2 conversion/);
+  assert.deepEqual(app.storageTasks(), [], "aucune donnée ne doit être écrite avant confirmation");
 
-  assert.equal(normalized.length, 1);
-  assert.equal(normalized[0].done, true);
+  app.click("#settings-import-merge");
+  await app.tick(160);
+
+  const imported = app.storageTasks();
+  assert.deepEqual(imported.map((task) => task.text).sort(), ["Alpha", "Beta"]);
+  assert.equal(imported.find((task) => task.text === "Beta").done, false);
+});
+
+test("S1-F03 — annuler l'aperçu d'import ne modifie pas le stockage", async () => {
+  const storage = createStorage();
+  const app = createApp({ storage });
+  await app.tick(20);
+
+  const file = app.makeFile(JSON.stringify([validTask("Alpha")]), "alpha.json");
+  const input = app.byId("settings-import-file");
+  input.files = [file];
+  app.fire(input, "change", { bubbles: true });
+  await app.tick(60);
+
+  app.click("#settings-import-cancel");
+  await app.tick(30);
+
+  assert.equal(storage.map.has("taches.v1"), false);
+  assert.equal(app.writeCount(), 0);
 });
