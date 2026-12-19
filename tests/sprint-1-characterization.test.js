@@ -4,9 +4,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createApp, createStorage } = require("./harness/env.js");
 
-// Tests de caractérisation Sprint 1.
-// Ils figent les trois comportements observés sur la référence auditée.
-// Les assertions seront inversées au fil des corrections F01, F02 et F03.
+// Tests de non-régression du Sprint 1.
+// Ils vérifient la préservation du stockage, les exports explicites et
+// la validation stricte des imports avant confirmation.
 
 function validTask(text, id = text) {
   return {
@@ -35,6 +35,56 @@ test("S1-F01 — une entrée invalide bloque les mutations sans modifier le stoc
   assert.equal(app.writeCount(), writesBefore, "aucune écriture ne doit être tentée");
   assert.deepEqual(app.itemTexts(), [], "les données non validées ne doivent pas être publiées");
   assert.ok(app.banner().visible, "le problème doit être signalé");
+});
+
+test("S1-F01 — une restauration explicite exige d'abord une copie brute", async () => {
+  const storage = createStorage();
+  const raw = JSON.stringify([{ id: "invalid", text: 42 }]);
+  storage.map.set("taches.v1", raw);
+  const app = createApp({ storage });
+  await app.tick(20);
+
+  const file = app.makeFile(JSON.stringify([validTask("Restaurée")]), "restore.json");
+  const input = app.byId("settings-import-file");
+  input.files = [file];
+  app.fire(input, "change", { bubbles: true });
+  await app.tick(60);
+
+  app.click("#settings-import-replace");
+  await app.tick(10);
+  app.click("#settings-import-replace");
+  await app.tick(100);
+
+  assert.equal(storage.map.get("taches.v1"), raw, "le remplacement doit être bloqué sans copie brute");
+  assert.match(app.byId("settings-status").textContent, /Exportez d'abord la copie brute/i);
+});
+
+test("S1-F01 — copie brute exportée puis remplacement confirmé restaure un stockage valide", async () => {
+  const storage = createStorage();
+  const raw = JSON.stringify([{ id: "invalid", text: 42 }]);
+  storage.map.set("taches.v1", raw);
+  const app = createApp({ storage });
+  await app.tick(20);
+
+  const file = app.makeFile(JSON.stringify([validTask("Restaurée")]), "restore.json");
+  const input = app.byId("settings-import-file");
+  input.files = [file];
+  app.fire(input, "change", { bubbles: true });
+  await app.tick(60);
+
+  app.click("#storage-export");
+  await app.tick(20);
+  const backup = Array.from(app.blobRegistry.values()).at(-1);
+  const backupPayload = JSON.parse(await backup.text());
+  assert.equal(backupPayload.raw, raw);
+
+  app.click("#settings-import-replace");
+  await app.tick(10);
+  app.click("#settings-import-replace");
+  await app.tick(120);
+
+  assert.deepEqual(app.storageTasks().map((task) => task.text), ["Restaurée"]);
+  assert.equal(app.banner().visible, false);
 });
 
 test("S1-F02 — un stockage illisible bloque l'export normal sans faux succès", async () => {
