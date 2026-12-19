@@ -18,16 +18,24 @@ function validTask(text, id = text) {
   };
 }
 
-test("S1-CAR-F01 — la normalisation actuelle élimine une entrée invalide", () => {
-  const source = [
+test("S1-F01 — une entrée invalide bloque les mutations sans modifier le stockage brut", async () => {
+  const storage = createStorage();
+  const raw = JSON.stringify([
     validTask("Alpha"),
     { id: "invalid", text: 42, done: false, createdAt: 1767225600000 },
-  ];
+  ]);
+  storage.map.set("taches.v1", raw);
 
-  const normalized = Core.normalizeTasks(source);
+  const app = createApp({ storage });
+  await app.tick(20);
+  const writesBefore = app.writeCount();
 
-  assert.equal(source.length, 2);
-  assert.deepEqual(normalized.map((task) => task.text), ["Alpha"]);
+  await app.addTask("Gamma");
+
+  assert.equal(storage.map.get("taches.v1"), raw, "le JSON brut doit rester strictement inchangé");
+  assert.equal(app.writeCount(), writesBefore, "aucune écriture ne doit être tentée");
+  assert.deepEqual(app.itemTexts(), [], "les données non validées ne doivent pas être publiées");
+  assert.ok(app.banner().visible, "le problème doit être signalé");
 });
 
 test("S1-CAR-F02 — un stockage illisible permet actuellement un export vide", async () => {
