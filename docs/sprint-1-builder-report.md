@@ -80,7 +80,7 @@ Les commits postérieurs au commit testé sont documentaires uniquement : README
 
 ## 5. Historique des commits de la branche
 
-La branche candidate contient 14 commits au-dessus de la référence :
+La séquence ci-dessous retrace les 14 commits de préparation, de correction et de documentation (hors présent rapport, ajouté séparément) :
 
 1. `60ccfc0e395bc8cfe39bae0612943ac668014eaf` — tests de caractérisation.
 2. `71d75752eae350567552ed680396eafba2e41bf1` — workflow de validation.
