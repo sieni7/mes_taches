@@ -1,0 +1,61 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const Core = require("../core.js");
+const { createApp, createStorage } = require("./harness/env.js");
+
+// Tests de caractérisation Sprint 1.
+// Ils figent les trois comportements observés sur la référence auditée.
+// Les assertions seront inversées au fil des corrections F01, F02 et F03.
+
+function validTask(text, id = text) {
+  return {
+    id,
+    text,
+    done: false,
+    createdAt: Date.parse("2026-01-01T00:00:00.000Z"),
+  };
+}
+
+test("S1-CAR-F01 — la normalisation actuelle élimine une entrée invalide", () => {
+  const source = [
+    validTask("Alpha"),
+    { id: "invalid", text: 42, done: false, createdAt: 1767225600000 },
+  ];
+
+  const normalized = Core.normalizeTasks(source);
+
+  assert.equal(source.length, 2);
+  assert.deepEqual(normalized.map((task) => task.text), ["Alpha"]);
+});
+
+test("S1-CAR-F02 — un stockage illisible permet actuellement un export vide", async () => {
+  const storage = createStorage();
+  storage.state.failReads = true;
+  const app = createApp({ storage });
+  await app.tick(20);
+
+  app.click("#settings-open");
+  app.click("#settings-export");
+  await app.tick(20);
+
+  const blobs = Array.from(app.blobRegistry.values());
+  assert.ok(blobs.length > 0, "un fichier d'export est actuellement généré");
+  const payload = JSON.parse(await blobs[blobs.length - 1].text());
+
+  assert.deepEqual(payload.tasks, []);
+  assert.match(app.byId("settings-status").textContent, /Export des tâches téléchargé/);
+});
+
+test("S1-CAR-F03 — la normalisation actuelle convertit la chaîne false en true", () => {
+  const source = [
+    { ...validTask("Alpha"), done: "false" },
+    { id: "invalid", text: 42, done: false, createdAt: 1767225600000 },
+  ];
+
+  const normalized = Core.normalizeTasks(source);
+
+  assert.equal(normalized.length, 1);
+  assert.equal(normalized[0].done, true);
+});
