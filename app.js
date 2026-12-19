@@ -123,6 +123,7 @@
   let query = "";
   let storageError = "";
   let storageBroken = false;
+  let rawStorageSnapshot = null;
   let memoryDivergent = false;
   let pendingStorageRefresh = false;
   let history = [];
@@ -199,13 +200,97 @@
     }
   }
 
+  function validateStoredTasks(input) {
+    if (!Array.isArray(input)) {
+      return { ok: false, error: "Le stockage ne contient pas une liste de tâches." };
+    }
+
+    const allowedKeys = new Set(["id", "text", "done", "createdAt"]);
+    const seenIds = new Set();
+    const validated = [];
+
+    for (let index = 0; index < input.length; index += 1) {
+      const item = input[index];
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        return { ok: false, error: `Entrée ${index + 1} invalide : objet attendu.` };
+      }
+
+      if (Object.keys(item).some((key) => !allowedKeys.has(key))) {
+        return { ok: false, error: `Entrée ${index + 1} invalide : champ non reconnu.` };
+      }
+      if (
+        typeof item.id !== "string" ||
+        !item.id.trim() ||
+        item.id !== item.id.trim() ||
+        seenIds.has(item.id)
+      ) {
+        return { ok: false, error: `Entrée ${index + 1} invalide : identifiant absent ou dupliqué.` };
+      }
+      if (
+        typeof item.text !== "string" ||
+        !item.text.trim() ||
+        item.text !== item.text.trim()
+      ) {
+        return { ok: false, error: `Entrée ${index + 1} invalide : texte absent ou non normalisé.` };
+      }
+      if (typeof item.done !== "boolean") {
+        return { ok: false, error: `Entrée ${index + 1} invalide : état terminé non booléen.` };
+      }
+      if (
+        typeof item.createdAt !== "number" ||
+        !Number.isFinite(item.createdAt) ||
+        item.createdAt <= 0
+      ) {
+        return { ok: false, error: `Entrée ${index + 1} invalide : date de création incorrecte.` };
+      }
+
+      seenIds.add(item.id);
+      validated.push({
+        id: item.id,
+        text: item.text,
+        done: item.done,
+        createdAt: item.createdAt,
+      });
+    }
+
+    return { ok: true, tasks: validated };
+  }
+
   function readStore() {
+    rawStorageSnapshot = null;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { tasks: [], error: "" };
-      return { tasks: Core.normalizeTasks(JSON.parse(raw)), error: "" };
+      if (raw === null) return { tasks: [], error: "", raw: null };
+
+      rawStorageSnapshot = raw;
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return {
+          tasks: null,
+          error: "Les données enregistrées ne sont pas un JSON valide. Elles ont été préservées.",
+          raw,
+        };
+      }
+
+      const validation = validateStoredTasks(parsed);
+      if (!validation.ok) {
+        return {
+          tasks: null,
+          error: `${validation.error} Les données brutes ont été préservées ; aucune écriture n'est autorisée.`,
+          raw,
+        };
+      }
+
+      rawStorageSnapshot = null;
+      return { tasks: validation.tasks, error: "", raw: null };
     } catch {
-      return { tasks: null, error: "Impossible de lire les tâches enregistrées." };
+      return {
+        tasks: null,
+        error: "Impossible de lire les tâches enregistrées. Aucune écriture n'est autorisée.",
+        raw: null,
+      };
     }
   }
 
@@ -2472,11 +2557,27 @@ storageRetry.addEventListener("click", async () => {
       pendingStorageRefresh = true;
       return;
     }
+    if (event.newValue === null) {
+      rawStorageSnapshot = null;
+      tasks = [];
+      clearStorageProblem();
+      render();
+      return;
+    }
+    rawStorageSnapshot = event.newValue;
     try {
-      tasks = event.newValue ? Core.normalizeTasks(JSON.parse(event.newValue)) : [];
+      const parsed = JSON.parse(event.newValue);
+      const validation = validateStoredTasks(parsed);
+      if (!validation.ok) {
+        setStorageProblem(`${validation.error} Les données brutes ont été préservées ; aucune écriture n'est autorisée.`);
+        return;
+      }
+      rawStorageSnapshot = null;
+      tasks = validation.tasks;
+      clearStorageProblem();
       render();
     } catch {
-      setStorageProblem("Les données d’un autre onglet sont illisibles.");
+      setStorageProblem("Les données d’un autre onglet sont illisibles. Les données brutes ont été préservées.");
     }
   });
 
