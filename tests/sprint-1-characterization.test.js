@@ -100,7 +100,8 @@ test("S1-F02 — un stockage illisible bloque l'export normal sans faux succès"
 
   assert.equal(app.blobRegistry.size, blobsBefore, "aucun fichier vide ne doit être généré");
   assert.doesNotMatch(app.byId("settings-status").textContent, /Export des tâches téléchargé/);
-  assert.match(app.live(), /Export impossible|données.*lisibles/i);
+  assert.ok(app.banner().visible, "le stockage illisible doit être signalé");
+  assert.match(app.banner().message, /Impossible|illisible|lecture/i);
 });
 
 test("S1-F02 — une copie brute invalide est exportée uniquement comme récupération avertie", async () => {
