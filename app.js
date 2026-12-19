@@ -1694,25 +1694,74 @@ async function saveEditSync() {
     }, Math.max(1000, nextMidnight.getTime() - now.getTime()));
   }
 
-  function exportTasks() {
-    const payload = {
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      tasks,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    const date = new Date().toISOString().slice(0, 10);
-    link.href = url;
-    link.download = `taches-${date}.json`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    announce("Export des tâches téléchargé.");
+  function exportTasks(options = {}) {
+    const recovery = Boolean(options && options.recovery);
+    const latest = readStore();
+
+    if (!recovery && latest.tasks === null) {
+      const message = latest.error || "Export impossible : stockage illisible.";
+      setStorageProblem(message);
+      announce("Export impossible : les données enregistrées ne sont pas lisibles.");
+      return { ok: false, reason: "storage-invalid", message };
+    }
+
+    let payload;
+    let prefix = "taches";
+    if (recovery) {
+      const raw = latest.raw || rawStorageSnapshot;
+      if (latest.tasks !== null || typeof raw !== "string") {
+        const message = "Aucune copie brute récupérable n'est disponible.";
+        announce(message);
+        setSettingsStatus(message);
+        return { ok: false, reason: "recovery-unavailable", message };
+      }
+      payload = {
+        format: "mes-taches-raw-recovery",
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        storageKey: STORAGE_KEY,
+        raw,
+        warning: "Copie brute non validée : ce fichier n'est pas directement réimportable.",
+      };
+      prefix = "taches-recuperation";
+    } else {
+      payload = {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        tasks: latest.tasks,
+      };
+    }
+
+    let url = null;
+    try {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: "application/json",
+      });
+      url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const date = new Date().toISOString().slice(0, 10);
+      link.href = url;
+      link.download = `${prefix}-${date}.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      if (url) URL.revokeObjectURL(url);
+      const message = "La génération du fichier d'export a échoué.";
+      announce(message);
+      setSettingsStatus(message);
+      return { ok: false, reason: "export-generation-failed", message, error };
+    }
+
+    if (recovery) {
+      const message = "Copie brute téléchargée. Elle n'est pas directement réimportable.";
+      announce(message);
+      setSettingsStatus(message);
+    } else {
+      announce("Export des tâches téléchargé.");
+    }
+    return { ok: true, recovery };
   }
 
   function readFileText(file) {
@@ -2166,8 +2215,9 @@ async function saveEditSync() {
   });
 
   settingsExport.addEventListener("click", () => {
-    exportTasks();
-    setSettingsStatus("Export des tâches téléchargé.");
+    const result = exportTasks();
+    if (result.ok) setSettingsStatus("Export des tâches téléchargé.");
+    else setSettingsStatus(result.message || "Export impossible.");
   });
   settingsShortcuts.addEventListener("click", () => openShortcuts(settingsShortcuts));
   settingsReset.addEventListener("click", showResetConfirm);
@@ -2259,7 +2309,9 @@ storageRetry.addEventListener("click", async () => {
     }
   });
 
-  storageExport.addEventListener("click", exportTasks);
+  storageExport.addEventListener("click", () => {
+    exportTasks({ recovery: true });
+  });
 
   toast.addEventListener("mouseenter", pauseToast);
   toast.addEventListener("mouseleave", resumeToast);
