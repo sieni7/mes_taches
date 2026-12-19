@@ -1837,6 +1837,68 @@ async function saveEditSync() {
     );
   }
 
+  function validateImportTasks(source) {
+    const accepted = [];
+    const rejected = [];
+    const seenIds = new Set();
+    let convertedCount = 0;
+    const allowedKeys = new Set(["id", "text", "done", "createdAt"]);
+
+    source.forEach((raw, index) => {
+      const reject = (reason) => rejected.push({ index: index + 1, reason });
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        reject("objet attendu");
+        return;
+      }
+      if (Object.keys(raw).some((key) => !allowedKeys.has(key))) {
+        reject("champ non reconnu");
+        return;
+      }
+      if (typeof raw.text !== "string" || !raw.text.trim()) {
+        reject("texte absent ou invalide");
+        return;
+      }
+      if (typeof raw.done !== "boolean") {
+        reject("état terminé non booléen");
+        return;
+      }
+      if (
+        typeof raw.createdAt !== "number" ||
+        !Number.isFinite(raw.createdAt) ||
+        raw.createdAt <= 0
+      ) {
+        reject("date de création absente ou invalide");
+        return;
+      }
+      if (
+        raw.id != null &&
+        (typeof raw.id !== "string" || !raw.id.trim() || raw.id !== raw.id.trim())
+      ) {
+        reject("identifiant invalide");
+        return;
+      }
+
+      const text = raw.text.trim();
+      if (text !== raw.text) convertedCount += 1;
+
+      let id = raw.id || Core.makeId();
+      if (!raw.id) convertedCount += 1;
+      if (seenIds.has(id)) {
+        id = Core.makeId();
+        convertedCount += 1;
+      }
+      seenIds.add(id);
+      accepted.push({ id, text, done: raw.done, createdAt: raw.createdAt });
+    });
+
+    return {
+      sourceCount: source.length,
+      accepted,
+      rejected,
+      convertedCount,
+    };
+  }
+
   async function readImportFile(file) {
     if (!file) return;
     if (file.size > MAX_IMPORT_BYTES) {
@@ -1865,30 +1927,48 @@ async function saveEditSync() {
       showImportError("Format non reconnu : tableau de tâches ou objet { tasks } attendu.");
       return;
     }
-
-    const imported = Core.normalizeTasks(payload);
-    if (imported.length === 0) {
-      showImportError("Aucune tâche valide dans ce fichier.");
-      return;
-    }
-    if (imported.length > Core.IMPORT_MAX_TASKS) {
-      showImportError("Trop de tâches (max 10 000).");
+    if (payload.length > Core.IMPORT_MAX_TASKS) {
+      showImportError("Trop d'entrées dans le fichier (max 10 000).");
       return;
     }
 
+    const diagnostics = validateImportTasks(payload);
+    if (diagnostics.accepted.length === 0) {
+      const detail = diagnostics.rejected[0]
+        ? ` Première erreur : entrée ${diagnostics.rejected[0].index}, ${diagnostics.rejected[0].reason}.`
+        : "";
+      showImportError(
+        `Aucune tâche importable : ${diagnostics.sourceCount} source, 0 acceptée, ${diagnostics.rejected.length} rejetée.${detail}`
+      );
+      return;
+    }
+
+    const imported = diagnostics.accepted;
     const preview = Core.mergeTasks(tasks, imported);
-    pendingImport = { tasks: imported, fileName: file.name };
+    pendingImport = {
+      tasks: imported,
+      fileName: file.name,
+      diagnostics: {
+        sourceCount: diagnostics.sourceCount,
+        acceptedCount: imported.length,
+        rejectedCount: diagnostics.rejected.length,
+        convertedCount: diagnostics.convertedCount,
+        rejected: diagnostics.rejected,
+      },
+    };
     pendingReplace = false;
     settingsImportFile.value = "";
-    settingsImportSummary.textContent = `${Core.plural(
-      imported.length,
-      "tâche valide",
-      "tâches valides"
-    )} · ${Core.plural(
-      preview.ignored,
-      "doublon",
-      "doublons"
-    )} avec la liste actuelle.`;
+    const rejectionDetails = diagnostics.rejected
+      .slice(0, 3)
+      .map((item) => `#${item.index} : ${item.reason}`)
+      .join(" ; ");
+    const remainingRejected = diagnostics.rejected.length - Math.min(3, diagnostics.rejected.length);
+    settingsImportSummary.textContent =
+      `${diagnostics.sourceCount} source · ${imported.length} acceptée(s) · ` +
+      `${diagnostics.rejected.length} rejetée(s) · ${diagnostics.convertedCount} conversion(s) · ` +
+      `${Core.plural(preview.ignored, "doublon", "doublons")} avec la liste actuelle.` +
+      (rejectionDetails ? ` Détails : ${rejectionDetails}` : "") +
+      (remainingRejected > 0 ? ` · ${remainingRejected} autre(s) rejet(s).` : "");
     showImportPanel(preview.added, preview.ignored);
   }
 
