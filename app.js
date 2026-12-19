@@ -124,6 +124,7 @@
   let storageError = "";
   let storageBroken = false;
   let rawStorageSnapshot = null;
+  let rawRecoveryExported = false;
   let memoryDivergent = false;
   let pendingStorageRefresh = false;
   let history = [];
@@ -257,11 +258,16 @@
   }
 
   function readStore() {
+    const previousRaw = rawStorageSnapshot;
     rawStorageSnapshot = null;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw === null) return { tasks: [], error: "", raw: null };
+      if (raw === null) {
+        rawRecoveryExported = false;
+        return { tasks: [], error: "", raw: null };
+      }
 
+      if (raw !== previousRaw) rawRecoveryExported = false;
       rawStorageSnapshot = raw;
       let parsed;
       try {
@@ -284,8 +290,11 @@
       }
 
       rawStorageSnapshot = null;
+      rawRecoveryExported = false;
       return { tasks: validation.tasks, error: "", raw: null };
     } catch {
+      rawStorageSnapshot = null;
+      rawRecoveryExported = false;
       return {
         tasks: null,
         error: "Impossible de lire les tâches enregistrées. Aucune écriture n'est autorisée.",
@@ -1708,7 +1717,7 @@ async function saveEditSync() {
     let payload;
     let prefix = "taches";
     if (recovery) {
-      const raw = latest.raw || rawStorageSnapshot;
+      const raw = typeof latest.raw === "string" ? latest.raw : rawStorageSnapshot;
       if (latest.tasks !== null || typeof raw !== "string") {
         const message = "Aucune copie brute récupérable n'est disponible.";
         announce(message);
@@ -1755,6 +1764,7 @@ async function saveEditSync() {
     }
 
     if (recovery) {
+      rawRecoveryExported = true;
       const message = "Copie brute téléchargée. Elle n'est pas directement réimportable.";
       announce(message);
       setSettingsStatus(message);
@@ -1972,6 +1982,70 @@ async function saveEditSync() {
     showImportPanel(preview.added, preview.ignored);
   }
 
+  async function recoverInvalidStoreWithImport(source) {
+    if (typeof rawStorageSnapshot !== "string" || !rawRecoveryExported) {
+      return {
+        ok: false,
+        reason: "recovery-export-required",
+        message: "Exportez d'abord la copie brute de récupération avant de remplacer ces données.",
+      };
+    }
+    if (!navigator.locks || typeof navigator.locks.request !== "function") {
+      return {
+        ok: false,
+        reason: "lock-unavailable",
+        message: "Récupération impossible : verrou de stockage indisponible.",
+      };
+    }
+
+    try {
+      return await navigator.locks.request(LOCK_NAME, async () => {
+        let currentRaw;
+        try {
+          currentRaw = localStorage.getItem(STORAGE_KEY);
+        } catch {
+          return {
+            ok: false,
+            reason: "storage-unavailable",
+            message: "Récupération impossible : lecture du stockage refusée.",
+          };
+        }
+        if (currentRaw !== rawStorageSnapshot) {
+          rawRecoveryExported = false;
+          return {
+            ok: false,
+            reason: "storage-changed",
+            message: "Le stockage a changé depuis la copie de récupération. Exportez une nouvelle copie avant de réessayer.",
+          };
+        }
+
+        const writeResult = writeStore(source);
+        if (!writeResult.ok || !writeResult.persisted) {
+          return {
+            ok: false,
+            reason: "storage-unavailable",
+            message: "La restauration n'a pas pu être enregistrée. Les données brutes sont toujours préservées.",
+          };
+        }
+
+        tasks = source.map((task) => ({ ...task }));
+        rawStorageSnapshot = null;
+        rawRecoveryExported = false;
+        history = [];
+        hideToast();
+        clearStorageProblem();
+        safeRender();
+        return { ok: true, persisted: true, reason: null };
+      });
+    } catch {
+      return {
+        ok: false,
+        reason: "lock-unavailable",
+        message: "Récupération impossible : acquisition du verrou échouée.",
+      };
+    }
+  }
+
   async function performImport(mode) {
     if (!pendingImport || importRunning) return;
     const source = pendingImport.tasks;
@@ -1992,6 +2066,26 @@ async function saveEditSync() {
     importRunning = true;
     settingsImportMerge.disabled = true;
     settingsImportReplace.disabled = true;
+
+    if (mode === "replace" && storageBroken && typeof rawStorageSnapshot === "string") {
+      const recoveryResult = await recoverInvalidStoreWithImport(source);
+      importRunning = false;
+      if (!recoveryResult.ok) {
+        settingsImportMerge.disabled = false;
+        settingsImportReplace.disabled = false;
+        announce(recoveryResult.message || "Récupération impossible.");
+        setSettingsStatus(recoveryResult.message || "Récupération impossible.");
+        return;
+      }
+
+      const count = source.length;
+      const label = Core.plural(count, "tâche restaurée", "tâches restaurées");
+      resetImportPanel();
+      announce(`${label} depuis ${fileName}. La copie brute reste disponible séparément.`);
+      setSettingsStatus(`${label}. Copie brute exportée avant remplacement.`);
+      settingsImport.focus({ preventScroll: true });
+      return;
+    }
 
     if (mode === "replace") {
       let previous = [];
@@ -2691,12 +2785,14 @@ storageRetry.addEventListener("click", async () => {
     }
     if (event.newValue === null) {
       rawStorageSnapshot = null;
+      rawRecoveryExported = false;
       tasks = [];
       clearStorageProblem();
       render();
       return;
     }
     rawStorageSnapshot = event.newValue;
+    rawRecoveryExported = false;
     try {
       const parsed = JSON.parse(event.newValue);
       const validation = validateStoredTasks(parsed);
@@ -2705,6 +2801,7 @@ storageRetry.addEventListener("click", async () => {
         return;
       }
       rawStorageSnapshot = null;
+      rawRecoveryExported = false;
       tasks = validation.tasks;
       clearStorageProblem();
       render();
