@@ -1,0 +1,27 @@
+name: Sprint 1 validation
+
+on:
+  push:
+    branches:
+      - dev_sprint_1
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+      - name: Syntax and static checks
+        run: npm run check
+      - name: Test suite
+        run: npm test
