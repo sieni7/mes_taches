@@ -63,15 +63,17 @@ restent disponibles.
 - Annulation réelle (`Ctrl+Z`) sur les 25 dernières actions.
 - Toast d’annulation persistant, avec pause au survol et fermeture explicite.
 - Synchronisation entre les onglets et écritures sérialisées (`navigator.locks`).
-- Bandeau visible en cas d’échec de `localStorage`, avec export JSON de secours.
+- Bandeau visible en cas d’échec de `localStorage` ; si la valeur brute est lisible,
+  export de récupération distinct, signalé comme non validé et non directement réimportable.
 - Réordonnancement par glisser-déposer, menu Monter/Descendre ou `Alt+↑/↓`.
 - Édition explicite par bouton crayon, double-clic, `Entrée` ou `F2`.
 - Confirmation native `<dialog>` pour effacer les tâches terminées.
 - Panneau **Paramètres** (icône engrenage) : thème Auto/Clair/Sombre, six
   couleurs d’accent, densité, taille de texte, comportement, import/export JSON,
   état du stockage, réinitialisation réversible, version, auteur et licence.
-- Import JSON par **fusion** (doublons ignorés, ids régénérés) ou
-  **remplacement** confirmé en deux étapes, avec annulation.
+- Import JSON strict par **fusion** (doublons ignorés, ids régénérés) ou
+  **remplacement** confirmé en deux étapes ; aperçu des entrées source, acceptées,
+  rejetées et converties avant toute écriture.
 - Thème clair / sombre / auto et accent persistant, responsive,
   `prefers-reduced-motion`.
 - PWA installable, icônes, `theme-color` et fonctionnement hors ligne.
@@ -86,7 +88,8 @@ Le bouton engrenage de l’en-tête ouvre un dialogue natif accessible :
 - **Comportement** : afficher ou masquer la progression, rester sur le filtre
   après ajout ou tout afficher, demander confirmation avant suppression.
 - **Données** : export JSON daté (`taches-AAAA-MM-JJ.json`) et import JSON
-  (fusion ou remplacement, 2 Mo et 10 000 tâches maximum).
+  strict (fusion ou remplacement, 2 Mo et 10 000 entrées maximum). Les entrées
+  invalides sont signalées avant confirmation ; aucune conversion booléenne implicite.
 - **À propos** : version, auteur, licence, nombre de tâches, état du stockage,
   rappel que les données restent dans le navigateur.
 - **Réinitialiser les réglages** : remet thème et préférences par défaut, sans
@@ -128,8 +131,20 @@ Tout est stocké localement dans le navigateur :
 
 Aucun serveur distant n’est contacté. L’import lit un fichier local choisi par
 l’utilisateur ; son contenu n’est jamais envoyé ni interprété comme du HTML.
-En cas d’échec de sauvegarde, l’application affiche un bandeau et propose
-l’export `taches-AAAA-MM-JJ.json`.
+
+La clé `taches.v1` est validée avant lecture fonctionnelle et avant chaque
+écriture. Si le JSON est invalide ou contient une tâche non conforme, l’application
+bloque les mutations et préserve la valeur brute au lieu de supprimer les entrées
+invalides. Si cette valeur brute reste lisible, le bandeau permet de télécharger
+`taches-recuperation-AAAA-MM-JJ.json`. Ce fichier enveloppe la valeur brute et
+porte un avertissement : il ne constitue pas une sauvegarde de tâches directement
+réimportable.
+
+Pour restaurer l’application, sélectionnez ensuite un fichier JSON valide et
+choisissez **Remplacer**. Le remplacement d’un stockage invalide n’est autorisé
+qu’après export de la copie brute, confirmation explicite et vérification que
+la valeur stockée n’a pas changé depuis cet export. Si le navigateur refuse
+l’accès au stockage, aucune copie brute ne peut être garantie.
 
 ## Structure
 
