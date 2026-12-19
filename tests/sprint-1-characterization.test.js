@@ -38,22 +38,38 @@ test("S1-F01 — une entrée invalide bloque les mutations sans modifier le stoc
   assert.ok(app.banner().visible, "le problème doit être signalé");
 });
 
-test("S1-CAR-F02 — un stockage illisible permet actuellement un export vide", async () => {
+test("S1-F02 — un stockage illisible bloque l'export normal sans faux succès", async () => {
   const storage = createStorage();
   storage.state.failReads = true;
   const app = createApp({ storage });
   await app.tick(20);
+  const blobsBefore = app.blobRegistry.size;
 
   app.click("#settings-open");
   app.click("#settings-export");
   await app.tick(20);
 
-  const blobs = Array.from(app.blobRegistry.values());
-  assert.ok(blobs.length > 0, "un fichier d'export est actuellement généré");
-  const payload = JSON.parse(await blobs[blobs.length - 1].text());
+  assert.equal(app.blobRegistry.size, blobsBefore, "aucun fichier vide ne doit être généré");
+  assert.doesNotMatch(app.byId("settings-status").textContent, /Export des tâches téléchargé/);
+  assert.match(app.live(), /Export impossible|données.*lisibles/i);
+});
 
-  assert.deepEqual(payload.tasks, []);
-  assert.match(app.byId("settings-status").textContent, /Export des tâches téléchargé/);
+test("S1-F02 — une copie brute invalide est exportée uniquement comme récupération avertie", async () => {
+  const storage = createStorage();
+  const raw = JSON.stringify([validTask("Alpha"), { id: "invalid", text: 42 }]);
+  storage.map.set("taches.v1", raw);
+  const app = createApp({ storage });
+  await app.tick(20);
+
+  app.click("#storage-export");
+  await app.tick(20);
+
+  const blobs = Array.from(app.blobRegistry.values());
+  assert.ok(blobs.length > 0, "la copie brute doit être exportable");
+  const payload = JSON.parse(await blobs[blobs.length - 1].text());
+  assert.equal(payload.format, "mes-taches-raw-recovery");
+  assert.equal(payload.raw, raw);
+  assert.match(payload.warning, /non validée|non directement réimportable/i);
 });
 
 test("S1-CAR-F03 — la normalisation actuelle convertit la chaîne false en true", () => {
